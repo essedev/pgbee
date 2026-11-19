@@ -168,7 +168,7 @@ Un ciclo è un'unità di lavoro chiusa. Il file tiene gli ultimi ~15; i più vec
 - Palette C1 per il logo chiaro e scuro (`assets/brand/build.py`): nel chiaro contorno e "bee" `#3F2818`, "pg" `#A0714A`; nello scuro contorno `#6E4726`, "pg" `#A0714A`, "bee" `#FFC21A`. Il corpo color miele resta l'unico colore acceso. `assets/brand/logo-colors.html` conserva le palette confrontate; PNG rigenerati.
 - README centrato su ciò che pgbee garantisce: via la riga "nobody runs it in production"; la prova sul campo riporta job, fallimenti, tracciamento dei costi e coda di revisione, mentre la tabella per modello (costo, latenza, accordo) passa in `demo/cfpb/README.md` con i comandi per rifarla, perché prezzi e latenze sono dei provider e invecchiano.
 - Piani di lancio, piano di validazione e offerta fuori dalla doc pubblica, in una cartella ignorata da git (#25): `ROADMAP.md` perde la milestone di lancio e il piano di validazione, `ANALYSIS.md` e `CYCLES.md` non li citano più, `ANALYSIS.md` toglie due giudizi sbrigativi su altri progetti.
-- Video di presentazione di 53 s sotto la tagline del README, come allegato GitHub (`user-attachments`): è l'unico modo in cui GitHub mostra un player in un README, un mp4 nel repository appariva come un link a una pagina che non lo riproduce. File e poster tolti dall'albero; sorgente e render nel repo motion-studio (`src/videos/pgbee-cells/`).
+- Video di presentazione di 53 s sotto la tagline del README, come allegato GitHub (`user-attachments`): è l'unico modo in cui GitHub mostra un player in un README, un mp4 nel repository appariva come un link a una pagina che non lo riproduce. File e poster tolti dall'albero; il ciclo 14 li riporta come archivio in `docs/launch-video/`.
 
 **Decisioni.** #25 (piani dell'autore fuori dal repository pubblico).
 
@@ -205,3 +205,17 @@ Un ciclo è un'unità di lavoro chiusa. Il file tiene gli ultimi ~15; i più vec
 **Decisioni.** #27 (righe cancellate fuori dal lineage corrente), #28 (vettori fuori dal lineage).
 
 **Prossimo passo.** L'applicazione passa a `bee.definition` al posto della lettura delle tabelle interne; la destinazione a tabella per il chunking resta rinviata finché non arriva un secondo caso.
+
+## Ciclo 14 (19 novembre 2026): il video di presentazione torna nel repository
+
+**Obiettivo.** Tenere nel repository il video di presentazione e le scelte che lo hanno fatto, perché il suo sorgente non resta disponibile altrove.
+
+**Fatto.**
+
+- `docs/launch-video/`: l'mp4 da 53 s (H.264 1080p60, 8,7 MB, lo stesso file tolto dall'albero nel ciclo 11, quindi nessun peso nuovo nella storia) e il poster (l'ultimo fotogramma, 1920x1080).
+- `docs/launch-video/README.md` in inglese: formato, racconto, storyboard per scena e beat, aspetto, colonna sonora e scelte scartate. Il sorgente del video non entra: dipende da un framework che qui non c'è.
+- Niente Git LFS: il blob è già nella storia, LFS aggiungerebbe una seconda copia sul server senza alleggerire niente.
+
+**Decisioni.** Nessuna.
+
+**Prossimo passo.** Invariato dal ciclo 13.
