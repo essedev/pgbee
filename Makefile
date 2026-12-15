@@ -2,6 +2,14 @@
 
 PG_PORT ?= 4460
 export DATABASE_URL ?= postgresql://aidb:aidb@localhost:$(PG_PORT)/aidb
+# The development secrets come from Infisical (project in .infisical.yaml, environment dev):
+# `infisical login` once, then every target that calls a model runs through here. The tests
+# that call none, the benchmarks and the CI need nothing.
+# A worker/.env wins: whoever has no access to Infisical copies worker/.env.example and goes
+# on as before, and so does anyone when Infisical is down. Infisical wins instead over the
+# environment, DATABASE_URL above included: `make worker DATABASE_URL=...` reaches another
+# database only while a worker/.env exists.
+SECRETS := $(if $(wildcard worker/.env),,infisical run --silent --env=dev --)
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -19,19 +27,19 @@ db-install: ## Apply sql/ to the database
 	cd worker && uv run pgbee install
 
 worker: ## Run the worker loop
-	cd worker && uv run pgbee run
+	cd worker && $(SECRETS) uv run pgbee run
 
 status: ## Show derived columns and queue state
 	cd worker && uv run pgbee status
 
 demo: ## Seed the demo, declare derived columns, run the worker (asks before spending)
-	cd worker && uv run python ../demo/run.py --reset
+	cd worker && $(SECRETS) uv run python ../demo/run.py --reset
 
 test: ## Run tests (needs db-up)
 	cd worker && uv run pytest
 
 test-llm: ## Run also the tests that call a real model (costs money)
-	cd worker && uv run pytest -m 'not extension'
+	cd worker && $(SECRETS) uv run pytest -m 'not extension'
 
 lint: ## Lint
 	cd worker && uv run ruff check . ../demo ../bench ../.github/scripts
@@ -84,6 +92,18 @@ test-extension: extension-image ## Extension tests (create, update chain, dump a
 
 build: ## Build the worker wheel and sdist (SQL files included) into worker/dist
 	cd worker && rm -rf dist && uv build
+
+secrets-check: ## Compare worker/.env.example with the secrets in Infisical (env=dev by default)
+	@# Required names are the uncommented ones in .env.example, optional ones are commented
+	@# (`# NAME=default`): a required name must be in Infisical, any name there must be in the example.
+	@{ sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/required \1/p; s/^#[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/optional \1/p' worker/.env.example; \
+	   infisical export --silent --env=$(or $(env),dev) --format=dotenv | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/infisical \1/p'; } \
+	| awk '{ seen[$$2] = seen[$$2] " " $$1 } \
+	  END { bad = 0; for (k in seen) { \
+	    if (seen[k] ~ /required/ && seen[k] !~ /infisical/) { print "missing in Infisical: " k; bad = 1 } \
+	    else if (seen[k] ~ /infisical/ && seen[k] !~ /required|optional/) { print "not in .env.example: " k; bad = 1 } }; \
+	    exit bad }' \
+	&& echo "secrets-check: .env.example and Infisical ($(or $(env),dev)) agree"
 
 clean: ## Remove build artifacts
 	rm -rf worker/dist worker/.venv worker/.pytest_cache worker/.mypy_cache worker/.ruff_cache
