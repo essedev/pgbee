@@ -1,4 +1,9 @@
 .DEFAULT_GOAL := help
+# worker/ and demo/ are directories too: without this, `make worker` and `make demo` find them
+# up to date and run nothing.
+.PHONY: help install db-up db-down db-install worker status demo test test-llm lint format \
+	typecheck check bench-failure bench-scale bench-lanes changelog-release release-notes \
+	worker-image extension-image test-extension build secrets-check clean
 
 PG_PORT ?= 4460
 export DATABASE_URL ?= postgresql://aidb:aidb@localhost:$(PG_PORT)/aidb
