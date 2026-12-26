@@ -68,7 +68,7 @@ INSERT/UPDATE ──trigger──▶ bee.job (queue, same transaction)
 
 - **The database owns the guarantees.** Queue, versions, lineage, overrides and budgets live in the `bee` schema, written in plain SQL and PL/pgSQL: no compiled code, nothing to install on the server besides SQL. The worker never touches your tables directly: it calls four queue functions and one maintenance function.
 - **The worker is replaceable.** The Python worker in this repository is the reference implementation. Any process that speaks the four-function contract (`claim_jobs`, `complete_job`, `fail_job`, `reclaim_stale`) is a valid worker.
-- **Nothing is lost.** A row that changes while its value is being computed is queued again, and so is a row whose prompt changes mid-flight. A worker that dies leaves its jobs to be reclaimed. Failures back off exponentially and end in `bee.dead_jobs`.
+- **Nothing is lost.** Before writing a value the database reads the row again: if it changed while the value was being computed, or the prompt did, the row is queued again. A worker that dies leaves its jobs to be reclaimed. Failures back off exponentially and end in `bee.dead_jobs`.
 
 ## Backends and output types
 
@@ -132,7 +132,7 @@ The row management functions run as the extension owner and are executable by th
 | `budget_usd` | none | Spending cap. When reached, the column's jobs wait until the period renews or the cap is raised. |
 | `budget_period` | `month` | `day`, `month` or `total`. |
 | `confidence_threshold` | 0.7 | Below this, a value goes to `bee.needs_review`. |
-| `low_confidence_policy` | `write` | `write` the value anyway, or `hold` it back (column stays NULL, value kept in lineage). |
+| `low_confidence_policy` | `write` | `write` the value anyway, or `hold` it back (the cell becomes NULL, the value is kept in the lineage). |
 | `override_policy` | `pin` | A human value is never overwritten; `until_source_change` recomputes when the source changes. |
 | `batch_size`, `concurrency` | 20, 4 | Jobs per claim and parallel model calls. |
 | `max_attempts`, `backoff_base_seconds` | 5, 30 | Retries with exponential backoff. |
@@ -144,7 +144,7 @@ The row management functions run as the extension owner and are executable by th
 
 | View | Shows |
 |---|---|
-| `bee.columns` | Each derived column with its version, queue counters and backfill progress. |
+| `bee.columns` | Each derived column with its version, queue counters, backfill progress and `problem`: why it cannot be served, when its table or columns were dropped or renamed. |
 | `bee.needs_review` | Current values below the confidence threshold. |
 | `bee.stale_rows` | Rows computed with an older version. |
 | `bee.dead_jobs` | Failed jobs with their last error. |
@@ -206,6 +206,7 @@ With both keys set OpenRouter wins; `PGBEE_PROVIDER=openai` or `openrouter` forc
 - **Budgets are checked when jobs are claimed**, so a cap can be exceeded by one batch in flight. Calls that were paid for but returned an invalid answer are not counted.
 - **One provider per worker process:** OpenRouter or one OpenAI-compatible endpoint (see [Model providers](#model-providers)). `decision` uses OpenRouter's decisions API, still marked alpha. Anything else means a provider class in the worker or your own worker: the SQL contract does not depend on any provider.
 - **Writing the value a cell already holds is not an override.** ORMs often rewrite every column on save, so only a change counts as a human correction.
+- **Primary keys are taken as immutable.** The lineage follows the key: changing it on a row leaves its history and its human correction under the old one. An `UPDATE` that moves a row to another partition counts as a delete and an insert, so the row is computed again.
 - **Deleted rows leave the current lineage.** A deleted row (or a truncated table) keeps its history as superseded results, pruned by `lineage_retention_days`, and its live jobs are dropped; a row inserted again with the same key is computed again.
 - **Vectors are not copied into the lineage.** For `vector` and `halfvec` columns `bee.result` records model, cost and version but no value: the column holds it.
 
@@ -214,11 +215,14 @@ With both keys set OpenRouter wins; `PGBEE_PROVIDER=openai` or `openrouter` forc
 Your tests do not need a worker or a model: play the worker with the contract functions. Claim the jobs of a backend and complete them with values of your choice, in the same database your tests use:
 
 ```sql
-SELECT job_id, source_hash, source FROM bee.claim_jobs('test', 100, array['embedding']::bee.backend[]);
-SELECT bee.complete_job(<job_id>, <source_hash>, '[0.1, 0.2, 0.3]'::jsonb);  -- per claimed job
+SELECT job_id, source_hash, column_version_id, source
+FROM bee.claim_jobs('test', 100, array['embedding']::bee.backend[]);
+-- per claimed job
+SELECT bee.complete_job(<job_id>, <source_hash>, '[0.1, 0.2, 0.3]'::jsonb,
+                        p_column_version_id => <column_version_id>);
 ```
 
-A `custom` backend is exactly this in production: your code claims its jobs and completes them.
+A `custom` backend is exactly this in production: your code claims its jobs and completes them. Send back `source_hash` and `column_version_id` as they came: they tell the database which text and which version the value was computed from.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

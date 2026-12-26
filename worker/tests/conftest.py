@@ -12,7 +12,9 @@ from psycopg.rows import DictRow, dict_row
 from pgbee.installer import install
 
 ADMIN_URL = os.environ.get("DATABASE_URL", "postgresql://aidb:aidb@localhost:4460/aidb")
-TEST_DB = "aidb_test"
+# Override it to run separate groups of tests at the same time (not test_roles.py: roles are
+# cluster wide).
+TEST_DB = os.environ.get("PGBEE_TEST_DB", "aidb_test")
 
 
 def _test_url() -> str:

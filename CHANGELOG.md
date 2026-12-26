@@ -6,6 +6,36 @@ The package version (`X.Y.Z`) and the extension version (`0.N`, one per SQL file
 
 ## [Unreleased]
 
+### Added
+
+- `bee.complete_job` takes an optional ninth parameter, `p_column_version_id`: the version the worker computed with, as returned by `bee.claim_jobs`. With it, an answer that arrives after its claim expired is used when it is still right, and its cost is counted when it is not.
+- `bee.columns.problem` and `pgbee status` say why a column cannot be served: its table or one of its columns was dropped or renamed, or the table was recreated without the triggers.
+- The worker refuses to start on a schema older than itself, instead of failing every job after paying for it.
+
+### Changed
+
+- With `low_confidence_policy` `hold`, a held value sets the cell to NULL. Before, a cell already filled kept the value computed from the old sources.
+- A failure on a text or a prompt that has been replaced meanwhile no longer counts against the new one, and new text does not wait for the backoff of the old.
+- `bee.dead_jobs` lists only rows still without an answer: a dead job goes away when the row is corrected, deleted or completed.
+- Claims look at one column at a time, so a long queue of a column over budget or disabled does not slow down the others.
+- `bee.backfill`, `bee.enable`, `bee.disable` and `bee.retry_dead` wait for the open transactions that wrote the sources of the column, as `bee.update_column` already did.
+
+### Fixed
+
+- A row edited and edited back while its value was being computed kept the value of the text in between, with nothing pointing at it.
+- `bee.retry_dead` and `bee.retry_dead_row` could overwrite a value corrected by a person after the failure.
+- An answer that arrived after a change of prompt could be recorded as computed with the new one.
+- `timestamptz` sources and keys were read in the time zone of the session: rows were recomputed for nothing, and a correction made from one zone was not seen from another.
+- Dropping or renaming a table with a derived column stopped the queue of every other column. A table under `ALTER TABLE` no longer blocks the others either.
+- `bee.enable` missed rows whose source had changed under a correction with `override_policy` `until_source_change`, and rows written by a transaction still open when it was called.
+- Deadlocks between the application, claims, `bee.reclaim_stale` and the management functions, and a unique violation in `bee.retry_dead` while the row was being queued again.
+
+### Upgrading
+
+- Extension version 0.18 (`0018_row_is_the_truth.sql`): run `pgbee install`, or `ALTER EXTENSION pgbee UPDATE`, before starting the new worker. The update rebuilds one index of the queue, rewrites `timestamptz` keys in UTC and deletes the dead jobs that have nothing left to retry.
+- Worker contract: `bee.complete_job` has one more optional parameter at the end. Workers that do not send it keep working; pass `p_column_version_id => column_version_id` from the claimed job to get the first change above.
+- Values left wrong by the first defect are not found by the update. `SELECT bee.backfill(id) FROM bee.columns WHERE table_name = '...' AND column_name = '...'` compares every row of a column with its lineage and queues only those that do not match. Mind the cost on columns with `timestamptz` sources written from a session not in UTC: all their rows are recomputed.
+
 ## [0.3.1] - 2026-10-02
 
 ### Added

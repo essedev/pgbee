@@ -22,7 +22,7 @@ Colonne derivate da modello per PostgreSQL: estensione in SQL puro (`sql/`) che 
 - `make test`, `make test-llm` (include i test marcati `llm`, costa), `make lint`, `make format`, `make typecheck`, `make check`, `make build`, `make worker-image`, `make extension-image`, `make test-extension` (serve Docker, marker `extension`), `make clean`; `make help` li elenca tutti.
 - Segreti di sviluppo: `make worker`, `make demo` e `make test-llm` li prendono da Infisical (progetto in `.infisical.yaml`, ambiente `dev`) quando `worker/.env` non c'è; `make secrets-check` confronta i nomi con `worker/.env.example`. Il `.env` di prima della migrazione è in `worker/.env.pre-infisical`.
 - `make bench-failure`, `make bench-scale`, `make bench-lanes`: benchmark senza costi (`bench/README.md`). I tempi dipendono dal carico della macchina: con altri container attivi non sono confrontabili.
-- Un solo run di test alla volta: il conftest ricrea il database.
+- Un solo run di test alla volta sullo stesso database: il conftest lo ricrea. Per far girare gruppi di test insieme, `PGBEE_TEST_DB=<nome>` diverso per ciascuno; `test_roles.py` in uno solo, i ruoli sono del cluster.
 
 ## Convenzioni
 

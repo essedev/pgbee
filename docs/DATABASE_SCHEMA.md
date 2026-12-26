@@ -7,7 +7,7 @@ Schema `bee`, creato dall'estensione. Le tabelle dell'utente ricevono solo la co
 - PostgreSQL 15+.
 - PK `bigserial` sulle tabelle dell'estensione; le righe dell'utente sono identificate da `row_pk jsonb` (`{"id": 42}`, chiavi composte come oggetto con più chiavi).
 - Timestamp `created_at`, `updated_at` con `timestamptz`. Soft delete con `deleted_at` solo su `column_def`: le altre tabelle sono log o coda.
-- Hash delle sorgenti: SHA-256 dei valori delle colonne sorgente serializzati come `jsonb` ordinato, in `bytea`.
+- Hash delle sorgenti: SHA-256 dei valori delle colonne sorgente serializzati come `jsonb` ordinato, in `bytea`. Hash e `row_pk` si costruiscono sempre con `TimeZone = 'UTC'` (dallo 0018): `to_jsonb` scrive un `timestamptz` nel fuso della sessione, e due sessioni otterrebbero due hash e due chiavi per la stessa riga.
 - Enum PostgreSQL creati in modo idempotente dallo script di install.
 
 ## Entità
@@ -69,10 +69,11 @@ La coda. Al massimo un job vivo per riga e colonna.
 | claimed_by | text | id del worker |
 | claimed_at | timestamptz | base per `reclaim_stale` |
 | claimed_version_id | bigint | versione corrente al momento del claim: quella con cui il worker calcola. `complete_job` registra il risultato sotto questa versione e, se nel frattempo ne è arrivata una nuova, lo tiene fuori dai correnti e riaccoda la riga (0011) |
+| claimed_hash | bytea | hash delle sorgenti consegnate al worker dall'ultimo claim (0018). Diverso da `source_hash` quando la riga è cambiata dopo: un fallimento, allora, riguarda un testo che non c'è più e il job riparte da zero |
 | last_error | text | |
 | created_at, updated_at | timestamptz | |
 
-Unique parziale su `(column_def_id, row_pk) WHERE status IN ('pending', 'claimed')`. Indice parziale su `(next_attempt_at, id)` per i `pending`, su `claimed_at` per i `claimed`. I job `done` si potano con `bee.prune_jobs(interval)`. Se la riga sorgente sparisce prima del claim, il job viene cancellato.
+Unique parziale su `(column_def_id, row_pk) WHERE status IN ('pending', 'claimed')`. Indici parziali: `(column_def_id, next_attempt_at, id)` per i `pending` (il claim cerca colonna per colonna e non attraversa i job di quelle che non può servire), `(column_def_id, row_pk)` per i `dead`, `claimed_at` per i `claimed`. Un job morto sparisce quando la riga viene corretta a mano, cancellata, riportata a sorgenti già calcolate o completata da un job successivo. I job `done` si potano con `bee.prune_jobs(interval)`. Se la riga sorgente sparisce prima del claim, il job viene cancellato.
 
 ### result
 
@@ -120,7 +121,7 @@ Non conta le chiamate fallite dopo essere state pagate (output fuori schema): la
 
 ## Viste
 
-- `bee.columns`: definizioni con versione corrente espansa, conteggi di job per stato e stato del backfill (`backfill_pending`, `backfill_scanned`).
+- `bee.columns`: definizioni con versione corrente espansa, conteggi di job per stato e stato del backfill (`backfill_pending`, `backfill_scanned`) e `problem`: null, oppure il motivo per cui la colonna non si può servire (tabella o colonna sparita o rinominata, trigger assenti perché la tabella è stata ricreata). `claim_jobs` salta le colonne senza tabella o senza colonne e serve le altre.
 - `bee.stale_rows`: righe il cui risultato corrente ha una versione diversa dalla corrente della definizione, escluse le umane.
 - `bee.needs_review`: risultati correnti da modello con `confidence < confidence_threshold`.
 - `bee.dead_jobs`: job esauriti con ultimo errore.
@@ -131,9 +132,13 @@ Non conta le chiamate fallite dopo essere state pagate (output fuori schema): la
 
 Gestione: `bee.add_column`, `bee.update_column` (nuova versione), `bee.configure` (policy senza versione), `bee.drop_column`, `bee.enable`, `bee.disable`, `bee.backfill`, `bee.unpin`, `bee.requeue(table, column, row_pk)` (forza un job con l'hash delle sorgenti attuali, salvo risultato umano, riga assente o colonna disabilitata), `bee.retry_dead`, `bee.retry_dead_row(table, column, row_pk)` (riattiva solo il job morto più recente della riga), `bee.prune_jobs`, `bee.spent(def_id, period)`, `bee.definition(table, column)` (definizione corrente senza i contatori di `bee.columns`). Ogni funzione ha un `COMMENT` leggibile con `\df+ bee.*`.
 
-Contratto worker: `bee.claim_jobs(worker_id, batch_size, backends[])`, `bee.complete_job(job_id, source_hash, value, confidence, model, usage, latency_ms, details)` che restituisce `bee.complete_outcome` (`written`, `held`, `stale_requeued`, `cancelled`), `bee.fail_job(job_id, error, retryable)` che restituisce lo stato risultante, `bee.reclaim_stale(timeout)`, e per la manutenzione `bee.prune(limit, jobs_older_than)` che restituisce `(results, jobs)` cancellati, ciascuno al massimo `limit`. `claim_jobs` fa avanzare i backfill in corso prima e dopo aver preso i job, salta le definizioni con budget esaurito e aggiunge ai job `decision` scelti i job `decision` pronti delle stesse righe e dello stesso modello, quindi può restituire più di `batch_size` righe. Canale `NOTIFY bee_jobs` con l'id della definizione a ogni accodamento e a ogni `bee.configure` (alzare un budget sveglia subito i worker).
+Contratto worker: `bee.claim_jobs(worker_id, batch_size, backends[])`, `bee.complete_job(job_id, source_hash, value, confidence, model, usage, latency_ms, details, column_version_id)` che restituisce `bee.complete_outcome` (`written`, `held`, `stale_requeued`, `cancelled`), `bee.fail_job(job_id, error, retryable)` che restituisce lo stato risultante, `bee.reclaim_stale(timeout)`, e per la manutenzione `bee.prune(limit, jobs_older_than)` che restituisce `(results, jobs)` cancellati, ciascuno al massimo `limit`. `claim_jobs` fa avanzare i backfill in corso prima e dopo aver preso i job, salta le definizioni con budget esaurito e aggiunge ai job `decision` scelti i job `decision` pronti delle stesse righe e dello stesso modello, quindi può restituire più di `batch_size` righe. `complete_job` blocca la riga dell'utente, ne ricalcola l'hash e confronta quello, non l'hash scritto nel job; l'ultimo parametro (0018, opzionale) è la versione ricevuta dal claim, e permette di usare una risposta arrivata dopo la scadenza del claim se è ancora valida e di contarne la spesa se non lo è. Con `hold` la cella diventa NULL. Canale `NOTIFY bee_jobs` con l'id della definizione a ogni accodamento e a ogni `bee.configure` (alzare un budget sveglia subito i worker).
 
 Trigger per tabella utente: `bee_enqueue_<column>` (AFTER INSERT OR UPDATE OF sorgenti), `bee_override_<column>` (AFTER UPDATE OF target), `bee_forget_<column>` (AFTER DELETE, per riga) e `bee_forget_all_<column>` (AFTER TRUNCATE): gli ultimi due tolgono il risultato corrente e cancellano i job vivi delle righe che spariscono. Il secondo ignora le scritture fatte dentro `complete_job` (GUC `bee.writer = 'worker'`); un UPDATE a NULL fatto a mano toglie il pin e riaccoda la riga.
+
+## Ordine dei lock
+
+Tabella e riga dell'utente, poi `bee.column_def`, poi `bee.job`. Sulla definizione, chi tocca il job di una riga (trigger, `complete_job`, `requeue`, `unpin`, `retry_dead_row`) prende `FOR KEY SHARE`; chi ne tocca molti (`update_column`, `backfill`, `enable`, `disable`, `retry_dead`) prende `FOR UPDATE`, quindi aspetta le transazioni aperte che hanno scritto sorgenti della colonna. `claim_jobs` e `reclaim_stale` saltano ciò che è bloccato e non aspettano mai, salvo i 200 ms che un chunk di backfill concede a una riga in scrittura.
 
 ## Ruoli e privilegi
 

@@ -13,6 +13,21 @@ from pgbee.jobs import Job
 
 WORKER_BACKENDS = ["llm", "decision", "embedding"]
 
+# Errors that say nothing about the job: the same call can succeed a moment later.
+TRANSIENT = (
+    psycopg.errors.TransactionRollback,
+    psycopg.errors.DeadlockDetected,
+    psycopg.errors.SerializationFailure,
+    psycopg.errors.LockNotAvailable,
+    psycopg.errors.QueryCanceled,
+)
+
+COMPLETE_JOB = "bee.complete_job(bigint, bytea, jsonb, real, text, jsonb, integer, jsonb, bigint)"
+
+
+class SchemaMismatch(RuntimeError):
+    """The database does not have the worker contract this version speaks."""
+
 
 class Contract:
     def __init__(self, conn: psycopg.AsyncConnection[DictRow]) -> None:
@@ -23,6 +38,15 @@ class Contract:
         conn = await psycopg.AsyncConnection.connect(
             database_url, autocommit=True, row_factory=dict_row
         )
+        # Checked before claiming: otherwise every answer would be refused after paying for it.
+        cur = await conn.execute("SELECT to_regprocedure(%s) IS NOT NULL AS ok", (COMPLETE_JOB,))
+        row = await cur.fetchone()
+        if row is None or not row["ok"]:
+            await conn.close()
+            raise SchemaMismatch(
+                "the pgbee schema is missing or older than this worker: run `pgbee install`"
+                " (or ALTER EXTENSION pgbee UPDATE), then start the worker again"
+            )
         return cls(conn)
 
     async def close(self) -> None:
@@ -49,14 +73,14 @@ class Contract:
         value: Any,
         *,
         confidence: float | None,
-        model: str,
+        model: str | None,
         usage: dict[str, Any],
-        latency_ms: int,
+        latency_ms: int | None,
         details: dict[str, Any] | None = None,
     ) -> str:
         cur = await self._conn.execute(
             "SELECT bee.complete_job(%s::bigint, %s, %s::jsonb, %s::real, %s, %s::jsonb, %s,"
-            " %s::jsonb) AS outcome",
+            " %s::jsonb, %s::bigint) AS outcome",
             (
                 job.job_id,
                 job.source_hash,
@@ -66,6 +90,7 @@ class Contract:
                 json.dumps(usage),
                 latency_ms,
                 None if details is None else json.dumps(details),
+                job.column_version_id,
             ),
         )
         row = await cur.fetchone()

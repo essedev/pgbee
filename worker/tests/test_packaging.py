@@ -182,3 +182,39 @@ def test_update_to_0016_retires_orphans_and_vector_copies(ext_db: str) -> None:
             " WHERE tgrelid = 'doc'::regclass"
         ).fetchone()
         assert triggers is not None and "bee_forget_embedding" in triggers["t"]
+
+
+@pytest.mark.extension
+def test_update_to_0018_rewrites_keys_in_utc_and_drops_dead_leftovers(ext_db: str) -> None:
+    with psycopg.connect(ext_db, autocommit=True, row_factory=dict_row) as conn:
+        conn.execute("CREATE EXTENSION pgbee VERSION '0.17'")
+        conn.execute("CREATE TABLE doc (at timestamptz PRIMARY KEY, body text)")
+        conn.execute(
+            "SELECT bee.add_column('doc', 'label', array['body'], 'text', p_prompt => 'p',"
+            " p_model => 'm')"
+        )
+        # The application writes from Rome, so the keys carry its offset. Three rows: corrected by
+        # a person after a failure, deleted after a failure, failed and still to retry.
+        conn.execute("SET TimeZone = 'Europe/Rome'")
+        conn.execute(
+            "INSERT INTO doc SELECT '2026-01-01 00:00Z'::timestamptz + g * interval '1 day', 'x'"
+            " FROM generate_series(1, 3) g"
+        )
+        conn.execute("SELECT bee.fail_job(job_id, 'x', false) FROM bee.claim_jobs('w', 10)")
+        conn.execute("UPDATE doc SET label = 'by a person' WHERE at = '2026-01-02 00:00Z'")
+        conn.execute("DELETE FROM doc WHERE at = '2026-01-03 00:00Z'")
+        assert conn.execute("SELECT count(*) AS n FROM bee.dead_jobs").fetchone() == {"n": 3}
+
+        conn.execute("ALTER EXTENSION pgbee UPDATE TO '0.18'")
+        dead = conn.execute("SELECT row_pk FROM bee.dead_jobs").fetchall()
+        assert dead == [{"row_pk": {"at": "2026-01-04T00:00:00+00:00"}}]
+        conn.execute("SET TimeZone = 'America/New_York'")
+        conn.execute("UPDATE doc SET body = 'y'")
+        pending = conn.execute("SELECT row_pk FROM bee.job WHERE status = 'pending'").fetchall()
+        assert pending == dead, "the correction made before the update still holds"
+        # The signature of a worker older than the update keeps working.
+        done = conn.execute(
+            "SELECT bee.complete_job(job_id, source_hash, '\"v\"', 0.9, 'm', '{}', 5, NULL)::text"
+            " AS outcome FROM bee.claim_jobs('w', 10)"
+        ).fetchall()
+        assert done == [{"outcome": "written"}]

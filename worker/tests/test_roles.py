@@ -19,12 +19,14 @@ APP_ROLE = "pgbee_test_app"
 PASSWORD = "Pgbee-Test-Only-7fK3q9Lx"  # strong: managed services (Neon) reject weak ones
 CONTRACT = [
     "bee.claim_jobs(text, integer, bee.backend[])",
-    "bee.complete_job(bigint, bytea, jsonb, real, text, jsonb, integer, jsonb)",
+    "bee.complete_job(bigint, bytea, jsonb, real, text, jsonb, integer, jsonb, bigint)",
     "bee.fail_job(bigint, text, boolean)",
     "bee.reclaim_stale(interval)",
     "bee.prune(integer, interval)",
 ]
 DEFINER = [*CONTRACT, "bee.enqueue_trigger()", "bee.override_trigger()"]
+# They turn rows into hashes and keys, which must not depend on the TimeZone of the session.
+UTC = [CONTRACT[0], "bee.enqueue_trigger()", "bee.override_trigger()"]
 ROW_MANAGEMENT = ["bee.requeue(regclass, text, jsonb)", "bee.retry_dead_row(regclass, text, jsonb)"]
 
 
@@ -71,7 +73,9 @@ def test_contract_runs_as_owner_and_is_not_public(conn: psycopg.Connection[DictR
         ).fetchone()
         assert row is not None
         assert row["prosecdef"], f"{signature} lost SECURITY DEFINER (CREATE OR REPLACE?)"
-        assert row["proconfig"] == ["search_path=pg_catalog, pg_temp"], signature
+        assert "search_path=pg_catalog, pg_temp" in row["proconfig"], signature
+        if signature in UTC:
+            assert "TimeZone=UTC" in row["proconfig"], f"{signature} hashes in the session's zone"
     for signature in CONTRACT:
         public = conn.execute(
             "SELECT has_function_privilege('public', %s, 'EXECUTE') AS ok", (signature,)
