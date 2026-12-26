@@ -1,4 +1,4 @@
-"""The defects fixed in 0018, one by one: whatever the queue remembers, the row decides."""
+"""The defects fixed in 0018 and 0019, one by one: whatever the queue remembers, the row decides."""
 
 from __future__ import annotations
 
@@ -276,6 +276,37 @@ def test_enable_sees_a_row_written_while_the_column_was_off(
         time.sleep(0.3)
     thread.join(timeout=10)
     assert [j["source"] for j in claim(conn)] == [{"body": "B"}]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "bee.enable('doc', 'label')",
+        "bee.disable('doc', 'label')",
+        "bee.retry_dead('doc', 'label')",
+        "bee.update_column('doc', 'label', p_prompt => 'p2')",
+        "bee.backfill((SELECT id FROM bee.column_def))",
+    ],
+)
+def test_management_waits_for_open_writes_before_changing_the_definition(
+    conn: Conn, conn2: Conn, database_url: str, doc: str, call: str
+) -> None:
+    """Waiting with the definition already changed deadlocks with the triggers that follow it (0019)."""
+    declare(conn)
+    thread = threading.Thread(target=lambda: conn2.execute(f"SELECT {call}"))
+    with psycopg.connect(database_url, autocommit=True) as observer:
+        with conn.transaction():
+            conn.execute("UPDATE doc SET body = 'B'")
+            thread.start()
+            deadline = time.monotonic() + 10
+            waiting = "SELECT cardinality(pg_blocking_pids(%s)) > 0"
+            while observer.execute(waiting, (conn2.info.backend_pid,)).fetchone() != (True,):
+                assert time.monotonic() < deadline, "it never waited for the open write"
+                time.sleep(0.01)
+            # Fails with lock_not_available when the waiting call has already updated the row.
+            observer.execute("SELECT 1 FROM bee.column_def FOR NO KEY UPDATE NOWAIT")
+        thread.join(timeout=10)
+        assert not thread.is_alive()
 
 
 def test_a_backfill_yields_to_an_open_transaction(conn: Conn, conn2: Conn, doc: str) -> None:

@@ -37,7 +37,7 @@ The package version (`X.Y.Z`) and the extension version (`0.N`, one per SQL file
 
 ### Upgrading
 
-- Extension version 0.18 (`0018_row_is_the_truth.sql`): run `pgbee install`, or `ALTER EXTENSION pgbee UPDATE`, before starting the new worker. The update rebuilds one index of the queue, rewrites `timestamptz` keys in UTC and deletes the dead jobs that have nothing left to retry.
+- Extension version 0.19 (`0018_row_is_the_truth.sql`, `0019_enable_lock_order.sql`): run `pgbee install`, or `ALTER EXTENSION pgbee UPDATE`, before starting the new worker. The update rebuilds one index of the queue, rewrites `timestamptz` keys in UTC and deletes the dead jobs that have nothing left to retry.
 - Worker contract: `bee.complete_job` has one more optional parameter at the end. Workers that do not send it keep working; pass `p_column_version_id => column_version_id` from the claimed job to get the first change above.
 - Values left wrong by the first defect are not found by the update. `SELECT bee.backfill(id) FROM bee.columns WHERE table_name = '...' AND column_name = '...'` compares every row of a column with its lineage and queues only those that do not match. Mind the cost on columns with `timestamptz` sources written from a session not in UTC: all their rows are recomputed.
 
