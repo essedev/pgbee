@@ -115,11 +115,11 @@ BEGIN
           END);
 END $$;
 
--- A pending job whose sources changed starts over: the failures and the backoff were of the old text.
+-- A pending job whose sources changed starts over: the failures and the backoff were of the old
+-- text. The caller holds the definition FOR KEY SHARE.
 CREATE OR REPLACE FUNCTION bee._enqueue(p_def_id bigint, p_row_pk jsonb, p_hash bytea) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM 1 FROM bee.column_def WHERE id = p_def_id FOR KEY SHARE;
   INSERT INTO bee.job AS j (column_def_id, row_pk, source_hash)
   VALUES (p_def_id, p_row_pk, p_hash)
   ON CONFLICT (column_def_id, row_pk) WHERE status IN ('pending', 'claimed')
@@ -137,7 +137,7 @@ CREATE OR REPLACE FUNCTION bee.enqueue_trigger() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' AS $$
 DECLARE
   def bee.column_def;
-  rec jsonb := to_jsonb(NEW);
+  rec jsonb;
   pk jsonb;
   h bytea;
 BEGIN
@@ -145,15 +145,24 @@ BEGIN
   IF def.id IS NULL OR def.deleted_at IS NOT NULL THEN
     RETURN NULL;
   END IF;
-  h := bee._source_hash(rec, def.source_columns);
-  IF TG_OP = 'UPDATE' AND h = bee._source_hash(to_jsonb(OLD), def.source_columns) THEN
-    RETURN NULL;
+  IF def.enabled THEN
+    rec := to_jsonb(NEW);
+    h := bee._source_hash(rec, def.source_columns);
+    IF TG_OP = 'UPDATE' AND h = bee._source_hash(to_jsonb(OLD), def.source_columns) THEN
+      RETURN NULL;
+    END IF;
   END IF;
   -- Before touching the job, and against the definition that is current now: update_column and
-  -- enable hold this lock while they change it and queue the first rows.
+  -- enable hold this lock while they change it and queue the first rows. Taken on a disabled
+  -- column too, so that enable waits for this row to be visible to its backfill.
   SELECT * INTO def FROM bee.column_def WHERE id = def.id FOR KEY SHARE;
   IF NOT def.enabled THEN
     RETURN NULL;
+  END IF;
+  IF rec IS NULL THEN
+    -- Enabled while we waited for the lock.
+    rec := to_jsonb(NEW);
+    h := bee._source_hash(rec, def.source_columns);
   END IF;
   pk := bee._row_pk(rec, def.pk_columns);
   IF bee._is_settled(def, pk, h) THEN
@@ -467,6 +476,7 @@ BEGIN
   IF NOT FOUND THEN
     RETURN false;
   END IF;
+  SELECT * INTO def FROM bee.column_def WHERE id = def.id FOR KEY SHARE;
   IF v_src IS NOT NULL AND def.enabled THEN
     PERFORM bee._enqueue(def.id, v_pk, bee._source_hash(v_src, def.source_columns));
   END IF;
@@ -488,6 +498,7 @@ BEGIN
   IF v_pk IS NULL OR bee._is_pinned(def.id, v_pk) THEN
     RETURN false;
   END IF;
+  PERFORM 1 FROM bee.column_def WHERE id = def.id FOR KEY SHARE;
   PERFORM bee._enqueue(def.id, v_pk, bee._source_hash(v_src, def.source_columns));
   RETURN true;
 END $$;
@@ -518,6 +529,8 @@ DECLARE
   v_ids bigint[] := '{}';
   v_more bigint[];
   v_def_id bigint;
+  v_pks jsonb[];
+  pair record;
   v_query text;
   v_pk jsonb;
   j record;
@@ -564,19 +577,30 @@ BEGIN
     v_ids := v_ids || coalesce(v_more, '{}');
   END LOOP;
   -- Ready decision jobs of other columns on the same rows and model come along, so the worker can
-  -- ask all the questions on a row in one call even during a backfill.
-  SELECT array_agg(s.id) INTO v_more
-  FROM (SELECT jb.id
-        FROM bee.job pj
-        JOIN bee.column_def pd ON pd.id = pj.column_def_id
-        JOIN bee.column_version pv ON pv.id = pd.current_version_id AND pv.backend = 'decision'
-        JOIN bee.column_def d ON d.table_schema = pd.table_schema AND d.table_name = pd.table_name
-                             AND d.id <> pd.id AND d.id = ANY (v_open)
-        JOIN bee.column_version v ON v.id = d.current_version_id AND v.backend = 'decision' AND v.model = pv.model
-        JOIN bee.job jb ON jb.column_def_id = d.id AND jb.row_pk = pj.row_pk AND jb.status = 'pending'
-        WHERE pj.id = ANY (v_ids) AND jb.next_attempt_at <= now() AND jb.id <> ALL (v_ids)
-        FOR UPDATE OF jb SKIP LOCKED) s;
-  v_ids := v_ids || coalesce(v_more, '{}');
+  -- ask all the questions on a row in one call even during a backfill. In small steps, each with
+  -- one possible index: as a single join, on a queue not analyzed yet, it walked every job.
+  FOR pair IN
+    SELECT pd.id AS def, d.id AS sibling
+    FROM bee.column_def pd
+    JOIN bee.column_version pv ON pv.id = pd.current_version_id AND pv.backend = 'decision'
+    JOIN bee.column_def d ON d.table_schema = pd.table_schema AND d.table_name = pd.table_name AND d.id <> pd.id
+    JOIN bee.column_version v ON v.id = d.current_version_id AND v.backend = 'decision' AND v.model = pv.model
+    WHERE pd.id = ANY (v_open) AND d.id = ANY (v_open)
+    ORDER BY pd.id, d.id
+  LOOP
+    SELECT array_agg(jb.row_pk) INTO v_pks
+    FROM bee.job jb WHERE jb.id = ANY (v_ids) AND jb.column_def_id = pair.def;
+    CONTINUE WHEN v_pks IS NULL;
+    SELECT array_agg(jb.id) INTO v_more
+    FROM bee.job jb
+    WHERE jb.column_def_id = pair.sibling AND jb.row_pk = ANY (v_pks) AND jb.status IN ('pending', 'claimed');
+    SELECT array_agg(p.id) INTO v_more
+    FROM (SELECT jb.id FROM bee.job jb
+          WHERE jb.id = ANY (v_more) AND jb.id <> ALL (v_ids)
+            AND jb.status = 'pending' AND jb.next_attempt_at <= now()
+          FOR UPDATE SKIP LOCKED) p;
+    v_ids := v_ids || coalesce(v_more, '{}');
+  END LOOP;
 
   FOR j IN
     SELECT jb.id, jb.column_def_id, jb.row_pk, jb.attempts + 1 AS attempts,
