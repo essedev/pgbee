@@ -1,6 +1,6 @@
 # Analisi: idea, mercato, concorrenza
 
-Stato al 26 settembre 2026. Fonti in coda al file.
+Stato al 26 settembre 2026, panorama riverificato il 26 dicembre 2026. Fonti in coda al file.
 
 ## L'idea in una frase
 
@@ -14,7 +14,7 @@ Non è "una funzione SQL che chiama l'LLM". Quella esiste da anni (pgai, pg_ai, 
 
 - Postgres assorbe lo stack: vettori, code, cron, search. Chi ha un job batch Python che etichetta righe lo vuole eliminare, non mantenere.
 - Airtable (Field Agents) e Notion (AI Autofill) hanno reso "la colonna che si compila da sola" una feature attesa. Nessuno la offre a chi ha un Postgres.
-- Il concorrente più vicino ha lasciato lo spazio: pgai di Timescale è archiviato (non mantenuto da febbraio 2026, repo in sola lettura da maggio) e Tiger Cloud ha rimosso vectorizer e funzioni `ai.*` il 30 giugno 2026, consigliando di spostare le chiamate ai provider nel codice applicativo.
+- Il concorrente più vicino ha lasciato lo spazio: pgai di Timescale è archiviato (non mantenuto da febbraio 2026, repo in sola lettura da maggio) e Tiger Cloud ha rimosso vectorizer e funzioni `ai.*` il 30 giugno 2026, consigliando di spostare le chiamate ai provider nel codice applicativo. Il motivo del ritiro non è dichiarato.
 
 ## Il dubbio da sciogliere
 
@@ -27,13 +27,17 @@ L'uscita di Timescale ammette due letture. La prima: non c'è domanda pagante, c
 | pgai (Timescale) | Funzioni SQL sincrone verso i provider più vectorizer con coda e worker Python | Archiviato. Solo embedding nel vectorizer, niente versioning per riga, confidenza, override |
 | Supabase automatic embeddings | Guida da assemblare: trigger, pgmq, pg_cron, Edge Function. Batch e retry | Solo embedding. Niente versioning, confidenza, override, ricalcolo al cambio config. Non è un prodotto |
 | pg_vectorize (Tembo) | Attivo. Embedding job su pgmq con worker | Solo embedding |
-| postgres-llm (JigsawStack) | Trigger, coda, pg_cron, output JSON strutturato, retry. Il più vicino come concetto | Niente batch, versioning, confidenza, override. Il DB chiama fuori via estensione `http` |
+| PgCortex | Trigger, outbox transazionale, worker esterno, versioni dei prompt: la stessa architettura di pgbee | Progetto di una persona, nato a febbraio 2026 e senza seguito visibile. Nella sua documentazione non si parla di override umani né di ricalcolo selettivo |
+| postgres-llm (ora InterfazeAI, prima JigsawStack) | Trigger, coda, pg_cron, output JSON strutturato, retry | Niente batch, versioning, confidenza, override. Il DB chiama fuori via estensione `http` |
+| AlloyDB, auto vector embeddings | `ai.initialize_embeddings`: colonna di embedding mantenuta, con aggiornamento incrementale manuale o nella transazione. In GA da marzo 2026 | Solo embedding, solo su Google Cloud |
 | PostgresML | Modelli dentro Postgres con GPU | Altro problema (inferenza in-DB), pesante da operare |
 | SQLite-AI (SQLite Cloud) | Modelli GGUF locali, embedding, chat, Whisper da SQL | Funzioni da chiamare, non colonne mantenute |
-| Snowflake Cortex, Databricks, BigQuery | `AI_CLASSIFY`, `ai_extract` nativi | Warehouse. Chiamate sincrone nella query, non colonne mantenute con lineage |
+| Snowflake, dynamic tables con funzioni AI | Tabelle derivate che chiamano il modello solo per le righe nuove o con input cambiato (`CUSTOM_INCREMENTAL`): l'idea di colonna mantenuta, in un warehouse | Warehouse, con ritardo di refresh. Nessuna correzione umana da rispettare né coda di revisione, per quanto si legge nella documentazione |
+| BigQuery, autonomous embedding generation | Colonna di embedding generata e tenuta aggiornata in background, in anteprima | Warehouse, solo embedding |
+| Databricks | `ai_classify`, `ai_extract` nelle query | Warehouse. L'aggiornamento incrementale con queste funzioni non è stato verificato |
 | Airtable Field Agents, Notion Autofill | La stessa idea lato no-code | Chiusi, SaaS, nessuna versione per sviluppatori |
 
-Nessuno oggi fa colonne derivate generiche con lineage, versioning e override su Postgres.
+La colonna mantenuta da un modello non è più un'idea solo nostra: i warehouse la offrono, AlloyDB la offre per gli embedding, e PgCortex ha la stessa architettura su Postgres. Fra i progetti guardati, nessuno mette insieme su un Postgres qualunque i tre pezzi su cui poggia pgbee: correzioni umane che non si perdono, lineage per riga con la versione che ha prodotto il valore, ricalcolo di ciò che è cambiato e solo di quello. È un vantaggio di esecuzione, non un fossato: chi ha già la coda può aggiungerli, e un outbox scritto con tutte le guardie arriva agli stessi risultati (sotto, prova sotto guasti).
 
 ## Perimetro
 
@@ -110,7 +114,10 @@ Letture:
 
 Risponde alla prima lettura del dubbio ("chi lavora seriamente preferisce il job in codice") sul piano tecnico, non su quello della domanda. `bench/failure/` fa girare lo stesso carico su pgbee e su due progetti nel codice applicativo con una coda buona (durevole, con lease e retry): "salva, poi accoda" e outbox transazionale. Modello finto deterministico, costo zero. Guasti uguali per tutti: SIGKILL di applicazione o worker ogni ~60 operazioni, due interruzioni della coda esterna, prompt cambiato a metà, modifiche fatte da uno script che scavalca l'applicazione, correzioni umane sul 3 per cento delle righe. Su 2000 righe e tre seed pgbee chiude a zero su righe senza valore, valori vecchi creduti buoni e correzioni sovrascritte; "salva, poi accoda" lascia 1-4 righe vuote, 30-49 valori vecchi e perde 20-27 correzioni su 56-60; l'outbox chiude solo le righe vuote (15-44 valori vecchi, 21-30 correzioni perse). Numeri e scelte in `bench/README.md`.
 
+Riverificata il 26 dicembre 2026 con una seconda fase (modifiche annullate subito dopo) e un quarto sistema, l'outbox con tutte le guardie: pgbee e l'outbox con le guardie chiudono a zero, gli altri due lasciano 6-19 valori vecchi e perdono 26-39 correzioni su 55-58. La versione precedente di pgbee, sulla seconda fase, lasciava 42 valori sbagliati (corretto nello 0018).
+
 Letture:
+- Il confronto con l'outbox completo dice che il vantaggio di pgbee è il lavoro già fatto e provato, non un risultato irraggiungibile: chi scrive tutte le guardie arriva agli stessi zeri.
 - Le perdite dei progetti nel codice non vengono dalla coda ma da ciò che il codice non sa: quale versione di prompt e di testo ha prodotto un valore, e se un valore l'ha scritto una persona. È esattamente la parte che pgbee mette nel database.
 - I valori vecchi crescono con l'attesa in coda (le prove giravano su una macchina carica); gli zeri di pgbee non dipendono dai tempi.
 - La prova ha trovato un deadlock in pgbee fra l'UPDATE dell'applicazione e `complete_job`, che poteva far fallire una scrittura dell'utente: corretto nello 0014 prima di misurare. Il test di carico va rifatto a ogni cambio del contratto.
@@ -126,9 +133,13 @@ La demo mostra il ciclo completo su dati realistici: inserimento, coda, batch, r
 - Tiger Data, deprecazione vectorizer e chiamate LLM in-database: https://www.tigerdata.com/docs/deploy/tiger-cloud/vectorizer-deprecation
 - Supabase, automatic embeddings: https://supabase.com/docs/guides/ai/automatic-embeddings
 - pg_vectorize: https://github.com/tembo-io/pg_vectorize
-- postgres-llm: https://github.com/JigsawStack/postgres-llm
+- PgCortex: https://github.com/supreethr/pgcortex
+- postgres-llm: https://github.com/InterfazeAI/postgres-llm
+- AlloyDB, auto vector embeddings: https://docs.cloud.google.com/alloydb/docs/ai/generate-manage-auto-embeddings-for-tables
+- BigQuery, autonomous embedding generation: https://docs.cloud.google.com/bigquery/docs/autonomous-embedding-generation
 - PostgresML: https://github.com/postgresml/postgresml
 - SQLite-AI: https://www.sqlite.ai/sqlite-ai
 - Snowflake Cortex AI functions: https://docs.snowflake.com/en/user-guide/snowflake-cortex/aisql
+- Snowflake, funzioni AI nelle dynamic tables: https://docs.snowflake.com/user-guide/dynamic-tables/ai-functions
 - Airtable AI fields: https://support.airtable.com/docs/using-airtable-ai-in-fields
 - Notion AI autofill: https://www.notion.com/help/autofill

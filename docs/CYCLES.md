@@ -219,3 +219,22 @@ Un ciclo è un'unità di lavoro chiusa. Il file tiene gli ultimi ~15; i più vec
 **Decisioni.** Nessuna.
 
 **Prossimo passo.** Invariato dal ciclo 13.
+
+## Ciclo 15 (26 dicembre 2026): la riga decide, non il job
+
+**Obiettivo.** Correggere i difetti emersi da una revisione critica del progetto, e avere test e benchmark in grado di trovarne altri della stessa famiglia.
+
+**Fatto.**
+
+- `0018_row_is_the_truth.sql`: `complete_job` ricalcola l'hash dalla riga invece di fidarsi di quello scritto nel job, e riceve dal worker la versione con cui ha calcolato. Corregge dieci difetti riprodotti: testo modificato e ripristinato durante il calcolo (restava il valore di mezzo, senza che nessuna vista lo segnalasse), correzioni umane sovrascritte da `retry_dead`, risposte tardive attribuite alla versione sbagliata, hash e chiavi dipendenti dal fuso della sessione, una tabella eliminata che fermava la coda di tutte le colonne, `hold` che lasciava il valore vecchio, `until_source_change` ignorato da `enable`, job morti di righe corrette o cancellate, fallimenti di un testo sostituito contati contro quello nuovo.
+- `test_row_truth.py`, un test per difetto. `test_random_histories.py`: storie casuali di operazioni su una colonna, con il controllo dopo ogni passo che un valore sbagliato abbia sempre un job che lo correggerà, e una variante con applicazione, persona, due worker e amministratore insieme. Sul codice della 0.17 fallivano 28 casi su 33; la variante concorrente ha trovato deadlock fra claim, funzioni di gestione, `reclaim_stale` e applicazione, più un errore di unicità, corretti con un ordine dei lock unico. Sul codice nuovo, oltre ai seed della suite, 1200 storie senza errori.
+- Worker: le righe senza niente nelle sorgenti ricevono NULL senza chiamare il modello, un errore transitorio del database durante il claim non ferma il processo, uno schema più vecchio del worker viene rifiutato all'avvio. `bee.columns.problem` e `pgbee status` dicono perché una colonna non si può servire.
+- `bench/failure/`: una seconda fase con modifiche annullate subito dopo, e un quarto sistema, l'outbox con tutte le guardie (testo e prompt di origine, scrittura condizionale, segno della correzione umana, scansione periodica). Arriva agli stessi zeri di pgbee: il confronto onesto è che pgbee impacchetta quel lavoro, non che sia l'unico modo di farlo.
+- `bench/scale.py`: due casi nuovi, il claim accanto a un milione di job di una colonna oltre il tetto e una tabella con vettori larghi. Il claim passa da 0,3-1,6 s a 4-39 ms nel primo, e da oltre 2 s a 3-31 ms su una coda appena riempita e non ancora analizzata. In cambio il trigger costa il 14% in più per riga, per il lock sulla definizione.
+- `ANALYSIS.md`: panorama riverificato, con PgCortex, AlloyDB e le dynamic tables di Snowflake.
+
+**Imparato.** La prova sotto guasti non vedeva il difetto principale nemmeno dopo aver aggiunto le modifiche annullate: il cambio di prompt ricalcola tutto e cancella le tracce degli errori precedenti, e un sistema sempre in coda non arriva mai allo stato in cui il difetto si manifesta. Un test nuovo va fatto fallire sul codice vecchio prima di fidarsi dei suoi zeri.
+
+**Decisioni.** #29 (la riga decide), #30 (ordine dei lock), #31 (sorgenti vuote).
+
+**Prossimo passo.** Rilascio con l'estensione 0.18: chi usa la 0.3.1 riceve le correzioni solo con quello.
