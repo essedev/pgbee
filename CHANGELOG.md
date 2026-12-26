@@ -6,6 +6,8 @@ The package version (`X.Y.Z`) and the extension version (`0.N`, one per SQL file
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Added
 
 - `bee.complete_job` takes an optional ninth parameter, `p_column_version_id`: the version the worker computed with, as returned by `bee.claim_jobs`. With it, an answer that arrives after its claim expired is used when it is still right, and its cost is counted when it is not.
@@ -105,7 +107,8 @@ First public release.
 - Nothing to upgrade from. This release ships extension version 0.14 (SQL files 0001 to 0014). Install with `pgbee install`, or with `CREATE EXTENSION pgbee` after copying the files from `pgbee extension-files` (also attached to the GitHub release).
 - On managed services (tested on Neon) connect the worker directly, not through a transaction pooler: the pooler drops the notifications that wake the worker, which then only polls every `PGBEE_POLL_INTERVAL_SECONDS`.
 
-[Unreleased]: https://github.com/essedev/pgbee/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/essedev/pgbee/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/essedev/pgbee/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/essedev/pgbee/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/essedev/pgbee/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/essedev/pgbee/compare/v0.1.0...v0.2.0
