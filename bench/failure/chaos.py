@@ -1,4 +1,4 @@
-"""Failure injection: pgbee against two app-side designs, on the same workload and the same faults.
+"""Failure injection: pgbee against three app-side designs, same workload and same faults.
 
 Each system gets its own database, its own application process and two worker processes. The
 driver replays the workload (scenario.py), kills processes with SIGKILL at random moments (the
@@ -16,6 +16,7 @@ Run from the worker directory, with the demo Postgres up (make db-up):
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import random
@@ -37,7 +38,7 @@ from scenario import LABELS, PROMPTS, Op, build, expected, label, parse_user_mes
 from pgbee.installer import install
 
 HERE = Path(__file__).resolve().parent
-SYSTEMS = ["pgbee", "naive", "outbox"]
+SYSTEMS = ["pgbee", "naive", "outbox", "guarded"]
 WORKERS_PER_SYSTEM = 2
 
 
@@ -55,14 +56,18 @@ class FakeModel:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:  # noqa: N802
                 length = int(self.headers["Content-Length"])
-                request = json.loads(self.rfile.read(length))
-                status, payload = model.answer(request)
+                request = self.rfile.read(length)
+                if len(request) < length:
+                    return  # the worker was killed while it was asking
+                status, payload = model.answer(json.loads(request))
                 data = json.dumps(payload).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+                # The worker that asked may have been killed meanwhile: that is the experiment.
+                with contextlib.suppress(ConnectionError):
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
 
             def log_message(self, format: str, *args: Any) -> None:
                 pass
@@ -137,7 +142,7 @@ def setup(admin_url: str) -> dict[str, str]:
                 json.dumps({"backoff_base_seconds": 1, "max_attempts": 10}),
             ),
         )
-    for system in ("naive", "outbox"):
+    for system in ("naive", "outbox", "guarded"):
         with psycopg.connect(urls[system]) as conn:
             conn.execute(
                 "CREATE TABLE ticket (id int PRIMARY KEY, body text NOT NULL, category text)"
@@ -145,8 +150,13 @@ def setup(admin_url: str) -> dict[str, str]:
             conn.execute("CREATE TABLE bench_config (prompt text NOT NULL)")
             conn.execute("INSERT INTO bench_config VALUES (%s)", (PROMPTS[0],))
             conn.execute(progress)
-            if system == "outbox":
+            if system != "naive":
                 conn.execute(queue_table)
+            if system == "guarded":
+                conn.execute(
+                    "ALTER TABLE ticket ADD value_text text, ADD value_prompt text,"
+                    " ADD by_person boolean NOT NULL DEFAULT false"
+                )
     with psycopg.connect(urls["queue"]) as conn:
         conn.execute(queue_table)
     return urls
@@ -235,7 +245,11 @@ def backlog(urls: dict[str, str]) -> dict[str, int]:
             " + (SELECT count(*) FROM bee.column_def WHERE backfill_pending)"
         ).fetchone()
         out["pgbee"] = int(row[0]) if row else 0
-    for system, url in (("naive", urls["queue"]), ("outbox", urls["outbox"])):
+    for system, url in (
+        ("naive", urls["queue"]),
+        ("outbox", urls["outbox"]),
+        ("guarded", urls["guarded"]),
+    ):
         with psycopg.connect(url) as conn:
             row = conn.execute("SELECT count(*) FROM job").fetchone()
             out[system] = int(row[0]) if row else 0

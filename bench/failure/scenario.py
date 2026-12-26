@@ -41,7 +41,7 @@ def parse_user_message(content: str) -> tuple[str, str]:
 @dataclass(frozen=True)
 class Op:
     seq: int
-    kind: str  # insert, edit (through the app), script_edit (bypasses the app), fix, prompt
+    kind: str  # insert, edit (through the app), script_edit (bypasses the app), fix, prompt, pause
     row_id: int = 0
     body: str = ""
     value: str = ""  # the human value of a fix
@@ -50,7 +50,7 @@ class Op:
 
 def build(rows: int, seed: int) -> list[Op]:
     """Inserts, edits soon after insert (the race window), late edits, one prompt change,
-    human fixes on rows that are not edited afterwards."""
+    human fixes on rows that are not edited afterwards; then a pause and edits undone at once."""
     rng = random.Random(seed)
     timeline: list[tuple[float, dict[str, object]]] = []
     revision: dict[int, int] = {}
@@ -85,6 +85,18 @@ def build(rows: int, seed: int) -> list[Op]:
         last_edit[row] = at
         timeline.append((at, {"kind": "fix", "row_id": row}))
 
+    # Then a quiet system: the application stops until the queues are empty, and people edit rows
+    # and undo the edit within a fraction of a second. The text in between may be with a worker
+    # when the old one, whose value is already in the cell, comes back.
+    quiet = rows + 40.0
+    timeline.append((quiet, {"kind": "pause"}))
+    others = sorted(set(range(1, rows + 1)) - set(fixed))
+    undone = rng.sample(others, k=max(1, rows // 10))
+    for row in undone:
+        at = quiet + 1 + rng.uniform(0, 2 * len(undone))
+        timeline.append((at, {"kind": "edit", "row_id": row}))
+        timeline.append((at + rng.uniform(1, 12), {"kind": "edit", "row_id": row, "undo": True}))
+
     timeline.sort(key=lambda item: item[0])
     ops: list[Op] = []
     for _, spec in timeline:
@@ -92,7 +104,11 @@ def build(rows: int, seed: int) -> list[Op]:
         kind = str(spec["kind"])
         row = int(spec.get("row_id", 0))  # type: ignore[call-overload]
         if kind in ("insert", "edit", "script_edit"):
-            ops.append(Op(seq, kind, row, body=body(row)))
+            if spec.get("undo"):
+                bodies_of[row].append(bodies_of[row][-2])
+                ops.append(Op(seq, kind, row, body=bodies_of[row][-1]))
+            else:
+                ops.append(Op(seq, kind, row, body=body(row)))
         elif kind == "fix":
             # A real correction: a value the model gives for none of the row's texts under
             # either prompt, so the write always changes the column. Writing the value a column
@@ -102,7 +118,7 @@ def build(rows: int, seed: int) -> list[Op]:
             if choices:
                 ops.append(Op(seq, kind, row, value=rng.choice(choices)))
         else:
-            ops.append(Op(seq, kind, prompt=str(spec["prompt"])))
+            ops.append(Op(seq, kind, prompt=str(spec.get("prompt", ""))))
     return ops
 
 
@@ -116,7 +132,7 @@ def expected(ops: list[Op]) -> dict[int, str]:
             bodies[op.row_id] = op.body
         elif op.kind == "fix":
             fixes[op.row_id] = op.value
-        else:
+        elif op.kind == "prompt":
             prompt = op.prompt
     return {row: fixes.get(row, label(prompt, body)) for row, body in bodies.items()}
 

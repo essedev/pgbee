@@ -1,11 +1,14 @@
 """The processes the driver starts and kills: the application of each system and the worker of
-the two app-side baselines. pgbee's worker is the real `pgbee run`.
+the app-side baselines. pgbee's worker is the real `pgbee run`.
 
 - naive: the application saves the row, commits, then enqueues the row id on an external queue
   (a durable at-least-once queue with leases, like SQS or a Redis list with visibility timeout).
   A worker reads the row, calls the model and writes the value.
 - outbox: the application writes the row and the queue entry in one transaction (transactional
   outbox in the same database). Same worker.
+- guarded: the outbox plus what it takes to be right. The row remembers the text and the prompt its
+  value came from and whether a person set it; the worker writes only if none of them changed
+  since it read them; a sweep queues again the rows whose value does not match.
 - pgbee: the application only writes rows; triggers enqueue.
 
 Every application op commits together with its sequence number, so a restarted application
@@ -27,6 +30,8 @@ import psycopg
 from scenario import Op, load, user_message
 
 ENQUEUE_RETRIES = 3
+SWEEP_SECONDS = 1.0
+PAUSE_SECONDS = 25.0  # more than the queues need to empty after the load
 
 
 class QueueDown(Exception):
@@ -48,10 +53,14 @@ def run_app(system: str, db: str, queue_db: str, ops_path: Path, pace: float, fl
         for op in ops:
             if op.seq <= start:
                 continue
+            if op.kind == "pause":
+                time.sleep(PAUSE_SECONDS)
             if system == "pgbee":
                 app_pgbee(conn, op)
             elif system == "outbox":
                 app_outbox(conn, op)
+            elif system == "guarded":
+                app_guarded(conn, op)
             else:
                 assert queue is not None
                 app_naive(conn, queue, op, flag)
@@ -90,6 +99,20 @@ def app_outbox(conn: psycopg.Connection[tuple[object, ...]], op: Op) -> None:
         else:
             _write(conn, op)
             if op.kind in ("insert", "edit"):
+                conn.execute("INSERT INTO job (row_id) VALUES (%s)", (op.row_id,))
+        _progress(conn, op)
+
+
+def app_guarded(conn: psycopg.Connection[tuple[object, ...]], op: Op) -> None:
+    with conn.transaction():
+        if op.kind == "prompt":
+            conn.execute("UPDATE bench_config SET prompt = %s", (op.prompt,))
+            conn.execute("INSERT INTO job (row_id) SELECT id FROM ticket WHERE NOT by_person")
+        else:
+            _write(conn, op)
+            if op.kind == "fix":
+                conn.execute("UPDATE ticket SET by_person = true WHERE id = %s", (op.row_id,))
+            elif op.kind in ("insert", "edit"):
                 conn.execute("INSERT INTO job (row_id) VALUES (%s)", (op.row_id,))
         _progress(conn, op)
 
@@ -142,11 +165,25 @@ async def run_worker(
 ) -> None:
     async with httpx.AsyncClient(timeout=30) as http:
         await asyncio.gather(
+            *([_sweep(db)] if system == "guarded" else []),
             *(
                 _worker_slot(system, db, queue_db, model_url, lease, flag, http)
                 for _ in range(concurrency)
-            )
+            ),
         )
+
+
+async def _sweep(db: str) -> None:
+    """Queue the rows whose value was not computed from their current text and prompt."""
+    conn = await psycopg.AsyncConnection.connect(db, autocommit=True)
+    while True:
+        await conn.execute(
+            "INSERT INTO job (row_id) SELECT t.id FROM ticket t, bench_config c"
+            " WHERE NOT t.by_person"
+            " AND (t.value_text, t.value_prompt) IS DISTINCT FROM (md5(t.body), md5(c.prompt))"
+            " AND NOT EXISTS (SELECT 1 FROM job j WHERE j.row_id = t.id)"
+        )
+        await asyncio.sleep(SWEEP_SECONDS)
 
 
 async def _worker_slot(
@@ -161,7 +198,7 @@ async def _worker_slot(
     conn = await psycopg.AsyncConnection.connect(db, autocommit=True)
     queue = (
         conn
-        if system == "outbox"
+        if system in ("outbox", "guarded")
         else await psycopg.AsyncConnection.connect(queue_db, autocommit=True)
     )
     naive = system == "naive"
@@ -201,7 +238,19 @@ async def _worker_slot(
                 continue
             content = response.json()["choices"][0]["message"]["content"]
             value = json.loads(content)["value"]
-            await conn.execute("UPDATE ticket SET category = %s WHERE id = %s", (value, row_id))
+            if system == "guarded":
+                # The lock on the prompt keeps a change of prompt from slipping in between.
+                async with conn.transaction():
+                    await conn.execute("SELECT 1 FROM bench_config FOR SHARE")
+                    await conn.execute(
+                        "UPDATE ticket t SET category = %s, value_text = md5(body),"
+                        " value_prompt = md5(c.prompt) FROM bench_config c"
+                        " WHERE t.id = %s AND t.body = %s AND c.prompt = %s AND NOT t.by_person",
+                        (value, row_id, row[0], config[0]),
+                    )
+                # Refused: the row moved on. Whoever changed it queued it, or the sweep will.
+            else:
+                await conn.execute("UPDATE ticket SET category = %s WHERE id = %s", (value, row_id))
             if naive:
                 queue_up(flag)
             await queue.execute("DELETE FROM job WHERE id = %s", (job_id,))
@@ -212,7 +261,7 @@ async def _worker_slot(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("role", choices=["app", "worker"])
-    parser.add_argument("--system", choices=["pgbee", "naive", "outbox"], required=True)
+    parser.add_argument("--system", choices=["pgbee", "naive", "outbox", "guarded"], required=True)
     parser.add_argument("--db", required=True)
     parser.add_argument("--queue-db", default="")
     parser.add_argument("--ops", type=Path)

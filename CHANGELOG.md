@@ -18,7 +18,7 @@ The package version (`X.Y.Z`) and the extension version (`0.N`, one per SQL file
 - With `low_confidence_policy` `hold`, a held value sets the cell to NULL. Before, a cell already filled kept the value computed from the old sources.
 - A failure on a text or a prompt that has been replaced meanwhile no longer counts against the new one, and new text does not wait for the backoff of the old.
 - `bee.dead_jobs` lists only rows still without an answer: a dead job goes away when the row is corrected, deleted or completed.
-- Claims take milliseconds whatever the queue holds. A million jobs of a column over budget no longer slow down the claims of the others (0.3 to 1.5 s before), and neither does a queue filled so recently that Postgres has not analyzed it (0.7 to 2.4 s before).
+- Claims take milliseconds whatever the queue holds. A million jobs of a column over budget no longer slow down the claims of the others (0.3 to 1.6 s before), and neither does a queue filled so recently that Postgres has not analyzed it (up to 2.5 s before).
 - Writing a row with a derived column costs about 15% more, for the lock that keeps a change of version or `bee.enable` from missing it. For large loads `bee.disable` and `bee.enable` remain the way.
 - `bee.backfill`, `bee.enable`, `bee.disable` and `bee.retry_dead` wait for the open transactions that wrote the sources of the column, as `bee.update_column` already did.
 

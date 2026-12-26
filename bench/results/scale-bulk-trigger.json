@@ -1,0 +1,16 @@
+{
+  "case": "bulk-trigger",
+  "rows": 1000000,
+  "insert_with_trigger_s": 100.4,
+  "jobs": 1000000,
+  "claim_ms_before_analyze": [
+    31.3,
+    3.4,
+    3.9
+  ],
+  "claim_ms_after_analyze": [
+    15.3,
+    3.6,
+    3.3
+  ]
+}

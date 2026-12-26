@@ -7,6 +7,12 @@
   one job per row; then the time of a few claims on the full queue.
 - bulk-disabled: the recipe for large loads. Disable the column, load, enable: the rows are
   enqueued in chunks by the backfill.
+- blocked: a column over budget holds N pending jobs while another one works. How long the claims of
+  the second take.
+- wide: 3000 rows that also hold a 1024-dimension vector, which is not a source. How long the
+  backfill, the claims and an update of every row take.
+
+PGBEE_SQL_DIR points to another copy of the SQL files, to compare two versions.
 
 Run from the worker directory, with the demo Postgres up (make db-up):
     uv run python ../bench/scale.py backfill --rows 1000000
@@ -134,11 +140,60 @@ def bulk_disabled(url: str, rows: int) -> dict[str, Any]:
     }
 
 
+def blocked(url: str, rows: int) -> dict[str, Any]:
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute(DECLARE)
+        conn.execute(FILL, (rows,))
+        conn.execute("SELECT bee.configure('doc', 'label', '{\"budget_usd\": 0}')")
+        conn.execute("CREATE TABLE small (id int PRIMARY KEY, body text)")
+        conn.execute(DECLARE.replace("'doc'", "'small'"))
+        conn.execute("INSERT INTO small SELECT g, 'text ' || g FROM generate_series(1, 200) g")
+        conn.execute("ANALYZE bee.job")
+        claims = [claim_ms(conn) for _ in range(5)]
+    return {
+        "blocked_jobs": rows,
+        "claim_ms": [ms for ms, _ in claims],
+        "claimed": [n for _, n in claims],
+    }
+
+
+def wide(url: str, rows: int) -> dict[str, Any]:
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("CREATE EXTENSION vector")
+        conn.execute("CREATE TABLE chunk (id int PRIMARY KEY, body text, emb vector(1024))")
+        conn.execute(
+            "INSERT INTO chunk SELECT g, 'text ' || g, (SELECT array_agg(random())"
+            " FROM generate_series(1, 1024) WHERE g = g)::vector FROM generate_series(1, 3000) g"
+        )
+        started = time.monotonic()
+        conn.execute(DECLARE.replace("'doc'", "'chunk'"))
+        declare_ms = (time.monotonic() - started) * 1000
+        claims = [claim_ms(conn)[0] for _ in range(5)]
+        started = time.monotonic()
+        conn.execute("UPDATE chunk SET body = body || '.'")
+        update_ms = (time.monotonic() - started) * 1000
+    return {
+        "rows": 3000,
+        "add_column_ms": round(declare_ms, 1),
+        "claim_ms": claims,
+        "update_all_ms": round(update_ms, 1),
+    }
+
+
+CASES = {
+    "backfill": backfill,
+    "bulk-trigger": bulk_trigger,
+    "bulk-disabled": bulk_disabled,
+    "blocked": blocked,
+    "wide": wide,
+}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("case", choices=["backfill", "bulk-trigger", "bulk-disabled"])
+    parser.add_argument("case", choices=list(CASES))
     parser.add_argument("--rows", type=int, default=1_000_000)
     parser.add_argument("--out", type=Path, help="write the result as JSON")
     parser.add_argument(
@@ -147,8 +202,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     url = fresh_database(args.admin_url)
-    case = {"backfill": backfill, "bulk-trigger": bulk_trigger, "bulk-disabled": bulk_disabled}
-    result = {"case": args.case, **case[args.case](url, args.rows)}
+    result = {"case": args.case, **CASES[args.case](url, args.rows)}
     print(json.dumps(result, indent=2))
     if args.out:
         args.out.write_text(json.dumps(result, indent=2) + "\n")

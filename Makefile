@@ -64,11 +64,11 @@ check: ## Full quality pass (format, lint, typecheck, test)
 	$(MAKE) typecheck
 	$(MAKE) test
 
-bench-failure: ## Failure injection, pgbee against two app-side designs (fake model, no cost; seed=7)
+bench-failure: ## Failure injection, pgbee against three app-side designs (fake model, no cost; seed=7)
 	cd worker && uv run python ../bench/failure/chaos.py --seed $(or $(seed),7)
 
 bench-scale: ## Declaration, bulk loads and claims on 1M rows (no model)
-	cd worker && for c in backfill bulk-trigger bulk-disabled; do \
+	cd worker && for c in backfill bulk-trigger bulk-disabled blocked wide; do \
 		uv run python ../bench/scale.py $$c --out ../bench/results/scale-$$c.json || exit 1; done
 
 bench-lanes: ## One loop against one lane per backend, simulated model latencies

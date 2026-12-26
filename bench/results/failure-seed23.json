@@ -14,11 +14,12 @@
   "operations": {
     "insert": 2000,
     "script_edit": 221,
-    "edit": 487,
-    "fix": 60,
-    "prompt": 1
+    "edit": 887,
+    "fix": 56,
+    "prompt": 1,
+    "pause": 1
   },
-  "load_seconds": 249.1,
+  "load_seconds": 123.6,
   "kills": [
     {
       "at_op": 60,
@@ -26,294 +27,338 @@
       "index": 1
     },
     {
-      "at_op": 97,
+      "at_op": 98,
       "role": "worker",
       "index": 1
     },
     {
-      "at_op": 150,
+      "at_op": 152,
       "role": "worker",
       "index": 1
     },
     {
-      "at_op": 194,
+      "at_op": 198,
       "role": "worker",
       "index": 0
     },
     {
-      "at_op": 283,
+      "at_op": 288,
       "role": "worker",
       "index": 0
     },
     {
-      "at_op": 358,
+      "at_op": 364,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 435,
+      "at_op": 442,
       "role": "worker",
       "index": 0
     },
     {
-      "at_op": 525,
+      "at_op": 533,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 578,
+      "at_op": 586,
       "role": "worker",
       "index": 1
     },
     {
-      "at_op": 657,
+      "at_op": 666,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 735,
+      "at_op": 744,
       "role": "worker",
       "index": 0
     },
     {
-      "at_op": 776,
+      "at_op": 785,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 818,
+      "at_op": 829,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 851,
+      "at_op": 863,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 931,
+      "at_op": 944,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 979,
+      "at_op": 993,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 1042,
+      "at_op": 1057,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 1120,
-      "role": "worker",
-      "index": 1
-    },
-    {
-      "at_op": 1183,
-      "role": "worker",
-      "index": 0
-    },
-    {
-      "at_op": 1224,
-      "role": "worker",
-      "index": 0
-    },
-    {
-      "at_op": 1278,
-      "role": "app",
-      "index": 0
-    },
-    {
-      "at_op": 1309,
-      "role": "app",
-      "index": 0
-    },
-    {
-      "at_op": 1343,
+      "at_op": 1135,
       "role": "worker",
       "index": 1
     },
     {
-      "at_op": 1394,
+      "at_op": 1198,
+      "role": "worker",
+      "index": 0
+    },
+    {
+      "at_op": 1240,
+      "role": "worker",
+      "index": 0
+    },
+    {
+      "at_op": 1295,
+      "role": "app",
+      "index": 0
+    },
+    {
+      "at_op": 1328,
+      "role": "app",
+      "index": 0
+    },
+    {
+      "at_op": 1364,
       "role": "worker",
       "index": 1
     },
     {
-      "at_op": 1427,
-      "role": "app",
-      "index": 0
-    },
-    {
-      "at_op": 1503,
+      "at_op": 1415,
       "role": "worker",
       "index": 1
     },
     {
-      "at_op": 1540,
-      "role": "worker",
-      "index": 0
-    },
-    {
-      "at_op": 1604,
+      "at_op": 1449,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 1644,
-      "role": "app",
-      "index": 0
-    },
-    {
-      "at_op": 1714,
-      "role": "worker",
-      "index": 0
-    },
-    {
-      "at_op": 1787,
-      "role": "worker",
-      "index": 0
-    },
-    {
-      "at_op": 1844,
-      "role": "app",
-      "index": 0
-    },
-    {
-      "at_op": 1911,
-      "role": "app",
-      "index": 0
-    },
-    {
-      "at_op": 1943,
-      "role": "app",
-      "index": 0
-    },
-    {
-      "at_op": 2017,
-      "role": "worker",
-      "index": 0
-    },
-    {
-      "at_op": 2052,
-      "role": "worker",
-      "index": 0
-    },
-    {
-      "at_op": 2116,
+      "at_op": 1527,
       "role": "worker",
       "index": 1
     },
     {
-      "at_op": 2163,
+      "at_op": 1566,
+      "role": "worker",
+      "index": 0
+    },
+    {
+      "at_op": 1632,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 2251,
-      "role": "worker",
-      "index": 1
-    },
-    {
-      "at_op": 2322,
+      "at_op": 1672,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 2379,
+      "at_op": 1743,
+      "role": "worker",
+      "index": 0
+    },
+    {
+      "at_op": 1818,
+      "role": "worker",
+      "index": 0
+    },
+    {
+      "at_op": 1875,
       "role": "app",
       "index": 0
     },
     {
-      "at_op": 2438,
-      "role": "worker",
-      "index": 0
-    },
-    {
-      "at_op": 2486,
-      "role": "worker",
-      "index": 0
-    },
-    {
-      "at_op": 2521,
-      "role": "worker",
-      "index": 1
-    },
-    {
-      "at_op": 2592,
-      "role": "worker",
-      "index": 1
-    },
-    {
-      "at_op": 2649,
-      "role": "worker",
-      "index": 1
-    },
-    {
-      "at_op": 2700,
+      "at_op": 1942,
       "role": "app",
       "index": 0
+    },
+    {
+      "at_op": 1975,
+      "role": "app",
+      "index": 0
+    },
+    {
+      "at_op": 2049,
+      "role": "worker",
+      "index": 0
+    },
+    {
+      "at_op": 2086,
+      "role": "worker",
+      "index": 0
+    },
+    {
+      "at_op": 2152,
+      "role": "worker",
+      "index": 1
+    },
+    {
+      "at_op": 2200,
+      "role": "app",
+      "index": 0
+    },
+    {
+      "at_op": 2289,
+      "role": "worker",
+      "index": 1
+    },
+    {
+      "at_op": 2361,
+      "role": "app",
+      "index": 0
+    },
+    {
+      "at_op": 2418,
+      "role": "app",
+      "index": 0
+    },
+    {
+      "at_op": 2477,
+      "role": "worker",
+      "index": 0
+    },
+    {
+      "at_op": 2525,
+      "role": "worker",
+      "index": 0
+    },
+    {
+      "at_op": 2561,
+      "role": "worker",
+      "index": 1
+    },
+    {
+      "at_op": 2632,
+      "role": "worker",
+      "index": 1
+    },
+    {
+      "at_op": 2687,
+      "role": "worker",
+      "index": 1
+    },
+    {
+      "at_op": 2740,
+      "role": "app",
+      "index": 0
+    },
+    {
+      "at_op": 2820,
+      "role": "worker",
+      "index": 1
+    },
+    {
+      "at_op": 2893,
+      "role": "app",
+      "index": 0
+    },
+    {
+      "at_op": 2984,
+      "role": "app",
+      "index": 0
+    },
+    {
+      "at_op": 3052,
+      "role": "worker",
+      "index": 1
+    },
+    {
+      "at_op": 3111,
+      "role": "worker",
+      "index": 1
+    },
+    {
+      "at_op": 3149,
+      "role": "worker",
+      "index": 1
     }
   ],
   "queue_outages_s": [
     [
-      77.7,
-      81.7
+      28.8,
+      32.8
     ],
     [
-      195.6,
-      199.6
+      69.5,
+      73.5
     ]
   ],
   "settled_s": {
-    "pgbee": 0.0,
-    "naive": 5.1,
-    "outbox": 0.0
+    "pgbee": 10.5,
+    "naive": 7.8,
+    "outbox": 7.8,
+    "guarded": 7.8
   },
   "unexpected_exits": {},
   "systems": {
     "pgbee": {
       "rows": 2000,
-      "right": 1940,
+      "right": 1944,
       "missing": 0,
       "wrong": 0,
       "wrong_old_text": 0,
       "wrong_old_prompt": 0,
-      "fixes": 60,
+      "fixes": 56,
       "fixes_overwritten": 0,
       "body_not_replayed": 0,
-      "model_calls": 3604,
-      "model_errors": 121,
+      "model_calls": 3488,
+      "model_errors": 105,
       "flagged_stale": 0,
       "dead_jobs": 0,
-      "human_overrides": 60
+      "human_overrides": 56
     },
     "naive": {
       "rows": 2000,
-      "right": 1896,
-      "missing": 3,
-      "wrong": 41,
-      "wrong_old_text": 27,
-      "wrong_old_prompt": 14,
-      "fixes": 60,
-      "fixes_overwritten": 20,
+      "right": 1920,
+      "missing": 5,
+      "wrong": 19,
+      "wrong_old_text": 13,
+      "wrong_old_prompt": 6,
+      "fixes": 56,
+      "fixes_overwritten": 26,
       "body_not_replayed": 0,
-      "model_calls": 3736,
-      "model_errors": 100
+      "model_calls": 4178,
+      "model_errors": 125
     },
     "outbox": {
       "rows": 2000,
-      "right": 1896,
+      "right": 1925,
       "missing": 0,
-      "wrong": 44,
-      "wrong_old_text": 29,
-      "wrong_old_prompt": 15,
-      "fixes": 60,
-      "fixes_overwritten": 21,
+      "wrong": 19,
+      "wrong_old_text": 14,
+      "wrong_old_prompt": 5,
+      "fixes": 56,
+      "fixes_overwritten": 26,
       "body_not_replayed": 0,
-      "model_calls": 3733,
-      "model_errors": 100
+      "model_calls": 4181,
+      "model_errors": 122
+    },
+    "guarded": {
+      "rows": 2000,
+      "right": 1944,
+      "missing": 0,
+      "wrong": 0,
+      "wrong_old_text": 0,
+      "wrong_old_prompt": 0,
+      "fixes": 56,
+      "fixes_overwritten": 0,
+      "body_not_replayed": 0,
+      "model_calls": 4193,
+      "model_errors": 120
     }
   }
 }

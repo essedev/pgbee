@@ -93,15 +93,15 @@ Script, per-model costs and latencies: [`demo/cfpb/`](demo/cfpb/).
 
 ## Under failure
 
-Why keep this state in the database instead of in application code? [`bench/failure/`](bench/failure/) runs the same workload through pgbee and two app-side designs, with a fake model and no cost: save the row then enqueue on an external queue, and a transactional outbox. The queue is durable, with leases and retries. Processes are killed with SIGKILL about every 60 operations, the external queue goes down twice, the prompt changes halfway, a script edits rows behind the application's back, and people correct about 3% of the values. On 2000 rows, over three seeds:
+Why keep this state in the database instead of in application code? [`bench/failure/`](bench/failure/) runs the same workload through pgbee and three app-side designs, with a fake model and no cost: save the row then enqueue on an external queue, a transactional outbox, and an outbox with every guard added by hand. The queue is durable, with leases and retries. Processes are killed with SIGKILL about every 60 operations, the external queue goes down twice, the prompt changes halfway, a script edits rows behind the application's back, edits are undone a moment later, and people correct about 3% of the values. On 2000 rows, over three seeds:
 
-| | pgbee | save, then enqueue | outbox |
-|---|---|---|---|
-| Rows left without a value | 0 | 1-4 | 0 |
-| Stale values that look fresh | 0 | 30-49 | 15-44 |
-| Human corrections overwritten (of 56-60) | 0 | 20-27 | 21-30 |
+| | pgbee | save, then enqueue | outbox | outbox, all guards |
+|---|---|---|---|---|
+| Rows left without a value | 0 | 3-5 | 0 | 0 |
+| Stale values that look fresh | 0 | 7-19 | 6-19 | 0 |
+| Human corrections overwritten (of 55-58) | 0 | 26-39 | 26-37 | 0 |
 
-The outbox fixes lost rows and nothing else: stale values come from rows edited while computed, edits that bypass the application and jobs that read the old prompt, and corrections are lost because nothing records that a value came from a person. Details, fairness choices and the bug this test found in pgbee (fixed) are in [`bench/README.md`](bench/README.md).
+The plain outbox fixes lost rows and nothing else: stale values come from rows edited while computed, edits that bypass the application and jobs that read the old prompt, and corrections are lost because nothing records that a value came from a person. The last column gets everything right, with three extra columns, a conditional write and a periodic sweep per derived column: that is the work pgbee has already done. Details, fairness choices and the bugs of pgbee this test found and missed (both fixed) are in [`bench/README.md`](bench/README.md).
 
 ## Reference
 

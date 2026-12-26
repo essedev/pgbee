@@ -1,0 +1,13 @@
+{
+  "case": "wide",
+  "rows": 3000,
+  "add_column_ms": 77.3,
+  "claim_ms": [
+    64.0,
+    8.3,
+    7.6,
+    5.8,
+    5.5
+  ],
+  "update_all_ms": 466.6
+}

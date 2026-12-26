@@ -1,0 +1,9 @@
+{
+  "case": "backfill",
+  "rows": 1000000,
+  "add_column_s": 0.129,
+  "concurrent_insert_waited_s": 0.013,
+  "jobs_after_declaration": 1001,
+  "first_claim_ms": 37.4,
+  "claimed": 20
+}

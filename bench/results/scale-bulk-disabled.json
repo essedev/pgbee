@@ -1,0 +1,9 @@
+{
+  "case": "bulk-disabled",
+  "rows": 1000000,
+  "disabled_load_s": 19.8,
+  "enable_ms": 40.4,
+  "jobs_after_enable": 1000,
+  "first_claim_ms": 39.0,
+  "claimed": 20
+}
