@@ -19,7 +19,7 @@ from typing import Any, TypeVar
 import psycopg
 import structlog
 
-from pgbee.db import WORKER_BACKENDS, Contract
+from pgbee.db import TRANSIENT, WORKER_BACKENDS, Contract
 from pgbee.jobs import Job
 from pgbee.providers import LlmResult, Provider, ProviderError, classify
 
@@ -33,6 +33,8 @@ class BatchStats:
     outcomes: dict[str, int] = field(default_factory=lambda: defaultdict(int))
     failed: int = 0
     rate_limited: bool = False
+    # The claim met a transient database error: the queue may not be empty.
+    claim_failed: bool = False
 
     def add(self, other: BatchStats) -> None:
         self.claimed += other.claimed
@@ -72,6 +74,7 @@ class Worker:
         self._backends = list(backends)
         self._housekeeping = housekeeping
         self._stop = stop_event or asyncio.Event()
+        self._transient_errors = 0
 
     def stop(self) -> None:
         self._stop.set()
@@ -94,6 +97,9 @@ class Worker:
             if stats.rate_limited:
                 await self._pause(self._rate_limit_pause)
                 continue
+            if stats.claim_failed:
+                await self._pause(CLAIM_RETRY_PAUSE)
+                continue
             if stats.claimed >= self._batch_size:
                 continue
             await self._idle()
@@ -113,12 +119,19 @@ class Worker:
             if stats.rate_limited:
                 await self._pause(self._rate_limit_pause)
                 continue
+            if stats.claim_failed:
+                await self._pause(CLAIM_RETRY_PAUSE)
+                continue
             if stats.claimed == 0:
                 break
         return total
 
     async def _reclaim(self) -> None:
-        reclaimed = await self._db.reclaim_stale(self._claim_timeout)
+        try:
+            reclaimed = await self._db.reclaim_stale(self._claim_timeout)
+        except TRANSIENT as exc:
+            self._transient("reclaim.failed", exc)
+            return
         if reclaimed:
             log.warning("jobs.reclaimed", count=reclaimed)
 
@@ -156,10 +169,18 @@ class Worker:
     async def run_once(self) -> BatchStats:
         """Claim one batch and process it fully. Returns what happened."""
         stats = BatchStats()
-        jobs = await self._db.claim(self._worker_id, self._batch_size, self._backends)
+        try:
+            jobs = await self._db.claim(self._worker_id, self._batch_size, self._backends)
+        except TRANSIENT as exc:
+            self._transient("claim.failed", exc)
+            stats.claim_failed = True
+            return stats
+        self._transient_errors = 0
         stats.claimed = len(jobs)
         if not jobs:
             return stats
+        empty = [job for job in jobs if job.is_empty]
+        jobs = [job for job in jobs if not job.is_empty]
         groups: dict[tuple[int, str], list[Job]] = defaultdict(list)
         for job in jobs:
             if job.backend != "decision":
@@ -168,6 +189,7 @@ class Worker:
         await asyncio.gather(
             *(self._run_group(backend, group, stats) for (_, backend), group in groups.items()),
             self._run_decisions(decisions, stats),
+            self._run_empty(empty, stats),
         )
         log.info(
             "batch.done",
@@ -176,6 +198,14 @@ class Worker:
             **{f"outcome_{k}": v for k, v in stats.outcomes.items()},
         )
         return stats
+
+    def _transient(self, event: str, exc: psycopg.Error) -> None:
+        """Log a deadlock or a timeout met while claiming or reclaiming, which must not stop the
+        queue. Raise when the connection is lost or the error keeps coming back."""
+        self._transient_errors += 1
+        if self._db.broken or self._transient_errors >= MAX_TRANSIENT_ERRORS:
+            raise exc
+        log.warning(event, error=f"{type(exc).__name__}: {exc}", in_a_row=self._transient_errors)
 
     async def _run_group(self, backend: str, jobs: list[Job], stats: BatchStats) -> None:
         if backend == "llm":
@@ -198,6 +228,15 @@ class Worker:
                     ProviderError(f"backend {backend} not handled by this worker", retryable=False),
                     stats,
                 )
+
+    async def _run_empty(self, jobs: list[Job], stats: BatchStats) -> None:
+        """Rows with nothing in their sources get NULL without a call: a model would be paid to
+        invent a value, and one empty text makes some embedding APIs refuse the whole batch."""
+        for job in jobs:
+            nothing = LlmResult(
+                value=None, confidence=None, model=None, details={"skipped": "empty source"}
+            )
+            await self._complete(job, nothing, stats)
 
     async def _run_llm(self, job: Job, stats: BatchStats) -> None:
         """One row, one call: structured generation."""
@@ -308,16 +347,9 @@ class Worker:
         is not."""
         if self._db.broken:
             raise exc
-        transient = (
-            psycopg.errors.TransactionRollback,
-            psycopg.errors.DeadlockDetected,
-            psycopg.errors.SerializationFailure,
-            psycopg.errors.LockNotAvailable,
-            psycopg.errors.QueryCanceled,
-        )
         error = ProviderError(
             f"database refused the result: {type(exc).__name__}: {exc}",
-            retryable=isinstance(exc, transient),
+            retryable=isinstance(exc, TRANSIENT),
         )
         await self._fail(job, error, stats)
 
@@ -325,7 +357,14 @@ class Worker:
         stats.failed += 1
         if error.rate_limited:
             stats.rate_limited = True
-        status = await self._db.fail(job, str(error), retryable=error.retryable)
+        try:
+            status = await self._db.fail(job, str(error), retryable=error.retryable)
+        except TRANSIENT as exc:
+            if self._db.broken:
+                raise
+            # The job stays claimed and reclaim_stale gives it back.
+            log.warning("fail.failed", job_id=job.job_id, error=f"{type(exc).__name__}: {exc}")
+            return
         log.warning(
             "job.failed",
             job_id=job.job_id,
@@ -399,6 +438,8 @@ class WorkerPool:
 MAX_QUESTIONS_PER_CALL = 16
 PRUNE_BATCH = 10_000
 MAX_PRUNE_BATCHES = 100
+CLAIM_RETRY_PAUSE = 1.0
+MAX_TRANSIENT_ERRORS = 20
 
 
 def fan_out(jobs: list[Job]) -> list[list[Job]]:

@@ -43,6 +43,14 @@ class Job:
             attempts=int(row["attempts"]),
         )
 
+    @property
+    def is_empty(self) -> bool:
+        """Every source is NULL or blank text: there is nothing to ask a model."""
+        return all(
+            value is None or (isinstance(value, str) and not value.strip())
+            for value in self.source.values()
+        )
+
     def source_text(self) -> str:
         """Render the sources for a model: raw value for one column, labeled block otherwise."""
         if len(self.source) == 1:

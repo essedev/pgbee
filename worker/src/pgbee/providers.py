@@ -31,7 +31,8 @@ SYSTEM_PROMPT = (
 class LlmResult:
     value: Any
     confidence: float | None
-    model: str
+    model: str | None
+    """The model that answered; None when none was asked."""
     usage: dict[str, Any] = field(default_factory=dict)
     latency_ms: int = 0
     details: dict[str, Any] | None = None

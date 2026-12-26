@@ -14,6 +14,7 @@ The package version (`X.Y.Z`) and the extension version (`0.N`, one per SQL file
 
 ### Changed
 
+- Rows whose sources are all NULL or blank get NULL without calling the model (`llm`, `decision`, `embedding`). `custom` workers still receive them.
 - With `low_confidence_policy` `hold`, a held value sets the cell to NULL. Before, a cell already filled kept the value computed from the old sources.
 - A failure on a text or a prompt that has been replaced meanwhile no longer counts against the new one, and new text does not wait for the backoff of the old.
 - `bee.dead_jobs` lists only rows still without an answer: a dead job goes away when the row is corrected, deleted or completed.
@@ -29,6 +30,7 @@ The package version (`X.Y.Z`) and the extension version (`0.N`, one per SQL file
 - Dropping or renaming a table with a derived column stopped the queue of every other column. A table under `ALTER TABLE` no longer blocks the others either.
 - `bee.enable` missed rows whose source had changed under a correction with `override_policy` `until_source_change`, and rows written by a transaction still open when it was called.
 - Deadlocks between the application, claims, `bee.reclaim_stale` and the management functions, and a unique violation in `bee.retry_dead` while the row was being queued again.
+- A deadlock or a timeout met while claiming no longer stops the worker.
 
 ### Upgrading
 

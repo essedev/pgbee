@@ -13,7 +13,7 @@ import pytest
 from fakes import FakeProvider, add_urgency
 from psycopg.rows import DictRow
 
-from pgbee.db import Contract
+from pgbee.db import Contract, SchemaMismatch
 from pgbee.jobs import Job
 from pgbee.providers import (
     ProviderError,
@@ -428,3 +428,72 @@ async def test_value_refused_by_the_database_fails_only_its_job(
     assert stats.claimed == 3 and stats.failed == 1 and stats.outcomes == {"written": 2}
     dead = conn.execute("SELECT last_error FROM bee.dead_jobs").fetchall()
     assert len(dead) == 1 and "CheckViolation" in dead[0]["last_error"]
+
+
+async def test_rows_without_a_source_get_null_without_a_call(
+    conn: psycopg.Connection[DictRow], database_url: str
+) -> None:
+    conn.execute("CREATE TABLE note (id int PRIMARY KEY, body text, title text)")
+    conn.execute("INSERT INTO note VALUES (1, NULL, NULL), (2, '  ', ''), (3, 'sito giù', NULL)")
+    for name, backend, output, schema in (
+        ("urgency", "llm", "enum", '["low", "high"]'),
+        ("urgent", "decision", "boolean", '{"criteria": "Is it urgent?"}'),
+        ("embedding", "embedding", "vector", '{"dimensions": 3}'),
+    ):
+        conn.execute(
+            "SELECT bee.add_column('note', %s, array['body', 'title'], %s::bee.output_type,"
+            " p_backend => %s::bee.backend, p_model => 'm', p_output_schema => %s::jsonb,"
+            " p_prompt => CASE WHEN %s = 'embedding' THEN NULL ELSE 'p' END)",
+            (name, output, backend, schema, backend),
+        )
+    provider = FakeProvider()
+    stats = await run_once(database_url, provider)
+    assert stats.outcomes == {"written": 9} and stats.failed == 0
+    assert {job.row_pk["id"] for job in provider.calls} == {3}
+    assert provider.embed_calls == [["body: sito giù\ntitle: "]], "one empty text can fail a batch"
+    rows = conn.execute("SELECT id FROM note WHERE num_nonnulls(urgency, urgent, embedding) = 0")
+    assert [r["id"] for r in rows.fetchall()] == [1, 2]
+    lineage = conn.execute(
+        "SELECT DISTINCT details, usage FROM bee.result WHERE row_pk = '{\"id\": 1}'"
+    ).fetchall()
+    assert lineage == [{"details": {"skipped": "empty source"}, "usage": {}}]
+
+
+async def test_a_transient_error_while_claiming_does_not_stop_the_worker(
+    conn: psycopg.Connection[DictRow],
+    ticket: str,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    add_urgency(conn)
+    monkeypatch.setattr("pgbee.worker.CLAIM_RETRY_PAUSE", 0.01)
+    contract = await Contract.connect(database_url)
+    claim, failures = contract.claim, 2
+
+    async def flaky(*args: Any) -> list[Job]:
+        nonlocal failures
+        if failures:
+            failures -= 1
+            raise psycopg.errors.DeadlockDetected("deadlock detected")
+        return await claim(*args)
+
+    monkeypatch.setattr(contract, "claim", flaky)
+    try:
+        stats = await Worker(contract, FakeProvider(), worker_id="t").drain()
+        assert stats.outcomes == {"written": 3}
+        failures = 1000
+        with pytest.raises(psycopg.errors.DeadlockDetected):
+            await Worker(contract, FakeProvider(), worker_id="t").drain()
+    finally:
+        await contract.close()
+
+
+async def test_the_worker_refuses_a_schema_older_than_itself(database_url: str) -> None:
+    signature = "bigint, bytea, jsonb, real, text, jsonb, integer, jsonb, bigint"
+    with psycopg.connect(database_url, autocommit=True) as admin:
+        admin.execute(f"ALTER FUNCTION bee.complete_job({signature}) RENAME TO complete_job_x")
+        try:
+            with pytest.raises(SchemaMismatch, match="pgbee install"):
+                await Contract.connect(database_url)
+        finally:
+            admin.execute(f"ALTER FUNCTION bee.complete_job_x({signature}) RENAME TO complete_job")

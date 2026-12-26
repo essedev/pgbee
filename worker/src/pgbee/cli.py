@@ -16,7 +16,7 @@ import typer
 from psycopg.rows import dict_row
 
 from pgbee import extension
-from pgbee.db import WORKER_BACKENDS, Contract
+from pgbee.db import WORKER_BACKENDS, Contract, SchemaMismatch
 from pgbee.installer import InstalledAsExtension, install
 from pgbee.providers import OpenAICompatibleProvider, OpenRouterProvider, Provider
 from pgbee.settings import Settings, load_settings
@@ -71,7 +71,7 @@ def status_cmd() -> None:
         rows = conn.execute(
             "SELECT c.table_schema, c.table_name, c.column_name, c.version, c.backend, c.model,"
             " c.enabled, c.pending, c.claimed, c.done, c.dead, c.stale, c.human_overrides,"
-            " c.backfill_pending, c.backfill_scanned,"
+            " c.backfill_pending, c.backfill_scanned, c.problem,"
             " b.budget_usd, b.budget_period, b.spent_usd, b.exhausted"
             " FROM bee.columns c JOIN bee.budgets b ON b.column_def_id = c.id"
             " ORDER BY c.table_schema, c.table_name, c.column_name"
@@ -86,7 +86,7 @@ def status_cmd() -> None:
             f"  v{r['version']} {r['backend']} {r['model']} [{state}]"
             f"  pending={r['pending']} claimed={r['claimed']} done={r['done']} dead={r['dead']}"
             f" stale={r['stale']} human={r['human_overrides']}"
-            f"{_backfill(r)}  {_spend(r)}"
+            f"{_backfill(r)}  {_spend(r)}" + (f"  PROBLEM: {r['problem']}" if r["problem"] else "")
         )
 
 
@@ -166,17 +166,21 @@ def run_cmd(
             f"{','.join(sorted(unsupported))} not available with {settings.provider_kind()}:"
             " the decision backend needs OpenRouter"
         )
-    asyncio.run(
-        _run(
-            settings,
-            provider,
-            once=once,
-            drain=drain,
-            max_seconds=max_seconds,
-            batch_size=batch_size,
-            backends=chosen,
+    try:
+        asyncio.run(
+            _run(
+                settings,
+                provider,
+                once=once,
+                drain=drain,
+                max_seconds=max_seconds,
+                batch_size=batch_size,
+                backends=chosen,
+            )
         )
-    )
+    except SchemaMismatch as exc:
+        typer.echo(f"pgbee: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
 
 async def _run(
