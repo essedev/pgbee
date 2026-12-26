@@ -238,4 +238,4 @@ Un ciclo è un'unità di lavoro chiusa. Il file tiene gli ultimi ~15; i più vec
 
 **Decisioni.** #29 (la riga decide), #30 (ordine dei lock), #31 (sorgenti vuote).
 
-**Prossimo passo.** Rilascio con l'estensione 0.19: chi usa la 0.3.1 riceve le correzioni solo con quello.
+**Prossimo passo.** Le correzioni sono uscite con la 0.4.0 (estensione 0.19) il 26 dicembre 2026. Resta da farla provare a qualcuno di esterno.
